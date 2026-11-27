@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { createServer } from 'vite'
+
+const vite = await createServer({
+  configFile: false,
+  optimizeDeps: { noDiscovery: true },
+  server: { middlewareMode: true, ws: false, watch: null },
+})
+after(() => vite.close())
+
+const { findPlaneTarget } = await vite.ssrLoadModule('/src/application/planeTarget.ts')
+const { applyProjectCommand } = await vite.ssrLoadModule('/src/application/projectCommands.ts')
+const { initializeRapierCollisions } = await vite.ssrLoadModule('/src/geometry/rapierCollisions.ts')
+const { boxBounds } = await vite.ssrLoadModule('/src/domain/project.ts')
+const collisions = await initializeRapierCollisions()
+
+const box = (id, center, dimensions = [100, 100, 100], orientation) => ({
+  id, kind: 'box', name: id, center, dimensions, orientation,
+})
+const project = (objects, constraints) => ({ name: 'Plane command test', objects, constraints })
+const plusX = { axis: 0, side: 1 }
+const findMoveToPlaneTarget = (scene, id, direction) => findPlaneTarget(scene, { type: 'moveToPlane', id, direction })
+const resizeCommand = (direction = plusX) => ({ type: 'resizeToPlane', id: 'moving', direction })
+const move = (scene, direction = plusX) =>
+  applyProjectCommand(scene, { type: 'moveToPlane', id: 'moving', direction }, collisions)
+const resize = (scene, direction) => applyProjectCommand(scene, resizeCommand(direction), collisions)
+
+test('off-path planes align in succession, skip already aligned faces, and resolve ties by box ID', () => {
+  const moving = box('moving', [550, 0, 0])
+  const aligned = box('aligned', [550 + 1e-10, 800, 0])
+  const near = box('near', [900, 600, 0])
+  const same = box('same', [900, -600, 0])
+  const scene = project([moving, aligned, same, near])
+  const expected = { face: { boxId: 'near', axis: 0, side: -1 }, coordinate: 850, delta: 250 }
+  assert.deepEqual(findMoveToPlaneTarget(scene, moving.id, plusX).target, expected)
+  assert.deepEqual(findMoveToPlaneTarget(project([...scene.objects].reverse()), moving.id, plusX).target, expected)
+
+  const first = move(scene)
+  assert.equal(first.ok, true)
+  assert.deepEqual(first.project.objects[0].center, [800, 0, 0])
+  assert.equal(findMoveToPlaneTarget(first.project, moving.id, plusX).target.delta, 100)
+  const second = move(first.project)
+  assert.equal(second.ok, true)
+  assert.deepEqual(second.project.objects[0].center, [900, 0, 0])
+  assert.deepEqual(move(second.project), { ok: false, error: 'No plane ahead' })
+})
+
+test('all six move and resize directions use rotated world bounds and local faces', () => {
+  const orientation = [2, -1, 3]
+  const moving = box('moving', [0, 0, 0], [80, 160, 40], orientation)
+  for (const [axis, local, normal, movingHalf, sourceHalf] of [
+    [0, 1, -1, 80, 30], [1, 0, 1, 40, 50], [2, 2, 1, 20, 20],
+  ]) {
+    for (const side of [-1, 1]) {
+      const direction = { axis, side }
+      const center = [1600, 1600, 1600]
+      center[axis] = 600 * side
+      const scene = project([moving, box('source', center, [100, 60, 40], orientation)])
+      const coordinate = (600 - sourceHalf) * side
+      const delta = coordinate - movingHalf * side
+      assert.deepEqual(findMoveToPlaneTarget(scene, moving.id, direction).target, {
+        face: { boxId: 'source', axis: local, side: -side * normal }, coordinate, delta,
+      })
+      const result = move(scene, direction)
+      assert.equal(result.ok, true)
+      assert.equal(result.project.objects[0].center[axis], delta)
+
+      const enlarged = resize(scene, direction)
+      assert.equal(enlarged.ok, true)
+      const resizedBox = enlarged.project.objects[0]
+      const { min, max } = boxBounds(resizedBox)
+      assert.deepEqual(side === 1 ? [min[axis], max[axis]] : [max[axis], min[axis]], [-movingHalf * side, coordinate])
+      assert.equal(resizedBox.dimensions[local], moving.dimensions[local] + Math.abs(delta))
+      for (const other of [0, 1, 2].filter((other) => other !== local)) {
+        assert.equal(resizedBox.dimensions[other], moving.dimensions[other])
+      }
+    }
+  }
+})
+
+test('axis-linked followers are excluded as targets and their first collision limits the whole move', () => {
+  const moving = box('moving', [550, 0, 0])
+  const follower = box('follower', [800, 400, 0])
+  const source = box('source', [900, -300, 0])
+  const obstacle = box('obstacle', [980, 400, 0])
+  const link = {
+    id: 'x-link', kind: 'parallelFaces',
+    moving: { boxId: follower.id, axis: 0, side: 1 },
+    reference: { boxId: moving.id, axis: 0, side: 1 },
+    offset: 250, side: 1,
+  }
+  const scene = project([moving, follower, source, obstacle], [link])
+  assert.equal(findMoveToPlaneTarget(scene, moving.id, plusX).target.face.boxId, source.id)
+
+  const blocked = move(scene)
+  assert.equal(blocked.ok, true)
+  assert.deepEqual(blocked.project.objects.map(({ center }) => center[0]), [630, 880, 900, 980])
+  assert.deepEqual(blocked.blockerIds, [obstacle.id])
+  assert.match(blocked.notice, /Collision with obstacle/)
+  assert.equal(collisions.overlappingIds(blocked.project.objects).size, 0)
+
+  const clear = move(project([moving, follower, source], [link]))
+  assert.equal(clear.ok, true)
+  assert.deepEqual(clear.project.objects.map(({ center }) => center[0]), [800, 1050, 900])
+})
+
+test('a box linked only on another axis remains a valid target', () => {
+  const moving = box('moving', [550, 0, 0])
+  const source = box('source', [750, 300, 0])
+  const scene = project([moving, source], [{
+    id: 'y-link', kind: 'parallelFaces',
+    moving: { boxId: source.id, axis: 1, side: 1 },
+    reference: { boxId: moving.id, axis: 1, side: 1 },
+    offset: 300, side: 1,
+  }])
+  assert.equal(findMoveToPlaneTarget(scene, moving.id, plusX).target.face.boxId, source.id)
+  const result = move(scene)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.project.objects.map(({ center }) => center), [[650, 0, 0], source.center])
+})
+
+test('one-sided growth reaches successive off-path planes and keeps the opposite face fixed', () => {
+  const moving = box('moving', [550, 0, 0])
+  const source = box('source', [900, 600, 0])
+  const scene = project([moving, source])
+  assert.equal(findPlaneTarget(scene, resizeCommand()).target.delta, 250)
+  const first = resize(scene)
+  assert.equal(first.ok, true)
+  assert.deepEqual(first.project.objects[0].center, [675, 0, 0])
+  assert.deepEqual(first.project.objects[0].dimensions, [350, 100, 100])
+  assert.equal(first.project.objects[1], source)
+  const second = resize(first.project)
+  assert.equal(second.ok, true)
+  assert.equal(boxBounds(second.project.objects[0]).min[0], 500)
+  assert.equal(boxBounds(second.project.objects[0]).max[0], 950)
+  assert.deepEqual(resize(second.project), { ok: false, error: 'No plane ahead' })
+})
+
+test('growth skips followers of the growing face and stops when a follower hits an obstacle', () => {
+  const moving = box('moving', [550, 0, 0])
+  const follower = box('follower', [800, 400, 0])
+  const dependent = box('dependent', [710, 800, 0])
+  const source = box('source', [900, -300, 0])
+  const obstacle = box('obstacle', [980, 400, 0])
+  const link = (moving, reference, face, offset, side) => ({
+    id: moving.id, kind: 'parallelFaces',
+    moving: { boxId: moving.id, axis: 0, side: face },
+    reference: { boxId: reference.id, axis: 0, side: face },
+    offset, side,
+  })
+  const constraints = [
+    link(follower, moving, 1, 250, 1),
+    link(dependent, follower, 1, 90, -1),
+    link(source, moving, -1, 350, -1),
+  ]
+  const scene = project([moving, follower, dependent, source, obstacle], constraints)
+  assert.equal(findPlaneTarget(scene, resizeCommand()).target.face.boxId, source.id)
+
+  const blocked = resize(scene)
+  assert.equal(blocked.ok, true)
+  assert.deepEqual(blocked.project.objects.map(({ center }) => center[0]), [590, 880, 790, 900, 980])
+  assert.deepEqual(blocked.blockerIds, [obstacle.id])
+  assert.match(blocked.notice, /Collision with obstacle/)
+  assert.equal(boxBounds(blocked.project.objects[0]).min[0], 500)
+  assert.equal(boxBounds(blocked.project.objects[0]).max[0], 680)
+  assert.equal(collisions.overlappingIds(blocked.project.objects).size, 0)
+})
+
+test('touching the target face is allowed and the next resize cannot grow through it', () => {
+  const moving = box('moving', [550, 0, 0])
+  const obstacle = box('obstacle', [900, 0, 0])
+  const first = resize(project([moving, obstacle]))
+  assert.equal(first.ok, true)
+  assert.equal(first.blockerIds, undefined)
+  assert.equal(boxBounds(first.project.objects[0]).max[0], 850)
+  const blocked = resize(first.project)
+  assert.equal(blocked.ok, true)
+  assert.equal(blocked.project.objects, first.project.objects)
+  assert.deepEqual(blocked.blockerIds, [obstacle.id])
+})
+
+test('fixed dimensions follow box rotation and a constrained growing face cannot leave its reference', () => {
+  const moving = box('moving', [550, 0, 0], [60, 100, 80], [2, -1, 3])
+  const source = box('source', [900, 600, 0])
+  const locked = project([moving, source], [{
+    id: 'lock', kind: 'fixedDimension', size: 100, edge: { boxId: moving.id, axis: 1, sides: [1, 1] },
+  }])
+  assert.deepEqual(findPlaneTarget(locked, resizeCommand()), { error: 'Local Y is fixed at 100 mm.' })
+  assert.deepEqual(resize(locked), { ok: false, error: 'Local Y is fixed at 100 mm.' })
+  assert.equal(move(locked).ok, true)
+
+  const reference = box('reference', [550, 300, 0])
+  const linked = project([moving, reference, source], [{
+    id: 'anchor', kind: 'parallelFaces',
+    moving: { boxId: moving.id, axis: 1, side: -1 },
+    reference: { boxId: reference.id, axis: 0, side: 1 },
+    offset: 0, side: 1,
+  }])
+  const blocked = resize(linked)
+  assert.equal(blocked.ok, false)
+  assert.match(blocked.error, /constrained face/)
+})

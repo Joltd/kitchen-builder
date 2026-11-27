@@ -1,0 +1,81 @@
+# Kitchen Builder
+
+Kitchen Builder — браузерный 3D-редактор для проектирования кухонь и корпусной мебели. В нём можно собрать предмет из прямоугольных деталей или расставить мебель в помещении, указать точные размеры в миллиметрах и задать правила, по которым детали сохраняют взаимное положение.
+
+## Local development
+
+Use Node.js 20.19+ on the 20.x release line, or Node.js 22.12 or later.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. In Perspective, drag to orbit, right-drag to pan, and scroll to zoom. In Front, Top, and Side, drag to pan and scroll to zoom. Select the demo box in the viewport or the project tree to inspect its dimensions and center in millimeters.
+
+Use **Add box** in the project tree to place and select a new box to the right of the existing boxes. **Delete** removes the selected box. In **Move** mode, drag an axis marker to move along that project axis. In **Resize** mode, drag a labeled edge handle to change a local dimension while holding the opposite face fixed. Press Escape to cancel a drag. In Properties, type a center coordinate or local dimension in millimeters and press Enter or leave the field to apply it. Use the X, Y, and Z rotation buttons to turn the box 90° about the corresponding project axis.
+
+Use **Move by Distance** or **Resize by Distance**, click a signed marker, then enter the change in millimeters in Properties and choose **Apply** or press Enter. Movement follows the selected project direction, and a negative value reverses it. Resizing changes the selected face of the box or group bounds with the opposite side fixed. Enter a negative value to shrink. Collisions and constraints can limit the applied change.
+
+Boxes stop at obstacles and can slide along their faces. Hold **Shift** during a move drag to pass through obstacles. Releasing Shift keeps the current placement and restores collision checks for the next movement. Overlapping boxes stay marked until they separate.
+
+Hold **Ctrl** (**Command** on macOS) when starting an X, Y, or Z drag in **Move** mode to drag a copy of the selected box. The original stays in place. Release the handle to select the copy, or press **Escape** to cancel. **Shift** also works during a copy drag. One **Undo** removes the copy.
+
+With one box selected, open **Move to Plane** and hover over or focus a direction marker on the box to preview the target face, plane, and distance. Click a marker or press Enter to move. The markers stay available for the next move. Press Escape to exit the mode.
+
+Use **Resize to Plane** with the same markers to extend one face by the displayed distance while holding the opposite face fixed. The target may be off the path of the growing face. Resizing stops at blocking contacts and respects **Parallel Faces** and **Fixed Dimension** constraints.
+
+Use **Add Constraint** to pick a moving face and a reference face from two boxes. Set **Offset (mm)** and use **Flip Side** to preview either side of the reference. Linking opposite faces can drive the moving box's dimension, and the preview shows any resulting size change. Resizing the reference updates both linked faces. Apply the link or press Escape to discard the preview. Move either box perpendicular to the linked faces to carry the other box with it. Both can still slide along the faces where their other links allow it. Select the offset marker on a face or the link under **Constraints** to highlight both faces and open the controls for editing or removal.
+
+Ctrl-click or Cmd-click boxes in the tree or viewport to toggle them in the selection. Drag a selection handle in **Resize** mode or enter a target dimension under **Selection bounds** in Properties. Entering a dimension holds the negative side of the selection fixed. Group resizing keeps touching faces together along the edited axis and respects fixed dimensions, links, and collisions. Use **Move** to drag the selection or **Move by Distance** to translate it along a signed project axis.
+
+Choose **Fixed Dimension** under **Add Constraint**, select a visible box edge, and apply to lock its current length. The lock follows the local axis of the edge through rotation. Select the lock under **Constraints** and choose **Remove** to edit the dimension again.
+
+Use **Copy**, **Cut**, and **Paste** in the project tree for one or more boxes. Pasted boxes keep their relative placement and constraints within the selection. **Undo** and **Redo** step through committed project edits. Use Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z. On macOS, use Command in place of Ctrl and Command+Shift+Z to redo. Inspector fields keep their usual text editing shortcuts.
+
+```sh
+npm test
+npm run typecheck
+npm run build
+```
+
+The production build is written to `dist/`. Use `npm run preview` to serve it locally.
+
+## Возможности проекта
+
+| Возможность | Что сможет делать пользователь | Этап |
+| --- | --- | --- |
+| Навигация в 3D | Вращать камеру, панорамировать, менять масштаб, открывать ортографические виды и выбирать объекты в сцене или дереве проекта | Задача 01 |
+| Редактирование объектов | Добавлять и удалять боксы, перемещать их мышью, менять размеры за край или числом и поворачивать на 90° по осям проекта | Задача 02 |
+| Столкновения | Останавливать движение и растягивание у препятствий, видеть подсветку столкновения и при необходимости явно перемещать объект сквозь препятствие | Задачи 03 и 05 |
+| Параллельное ограничение по граням | Задавать расстояние между плоскостями двух граней с сохранением скольжения. При нулевом расстоянии плоскости совпадают | Задача 04 |
+| Групповое редактирование | Менять габариты выделения мышью или числом с сохранением стыков, связей и фиксированных размеров. Перемещать выделение мышью или на заданную дистанцию | Задача 05 |
+| Фиксация линейного размера | Выбрать ребро и зафиксировать его длину по локальной оси детали | Задача 05 |
+| Перемещение до плоскости | Сдвигать деталь в выбранном направлении до ближайшей опорной плоскости, в том числе за пределами её траектории | Задача 06 |
+| Буфер обмена и история | Копировать, вырезать и вставлять один или несколько боксов, отменять и повторять завершённые изменения | Задача 07 |
+| Допустимый объём `Space` | Задавать помещение или габариты отдельного изделия одним боксом либо объединением связанных боксов. Мебель может пересекать их внутренние стыки | Бэклог |
+| Сохранение проекта | Сохранять и открывать проект в версионированном JSON | Бэклог |
+| ИИ-агент | Читать структуру проекта, предлагать пакет изменений и показывать результат в редакторе перед применением | Бэклог |
+
+## Стек
+
+| Компонент | Технологии и назначение | Когда подключаем |
+| --- | --- | --- |
+| Веб-редактор | **TypeScript, React и Vite** для клиентского приложения. [Документация Vite](https://vite.dev/guide/) | Задача 01 |
+| 3D-вид | **Three.js и React Three Fiber** для сцены и выбора объектов, **`@react-three/drei`** для навигации и ручек перемещения. [React Three Fiber](https://r3f.docs.pmnd.rs/) · [Drei](https://github.com/pmndrs/drei) | Задачи 01 и 02 |
+| Столкновения | **Rapier** для геометрических запросов вдоль траектории. Правила остановки, подсветку и форсирование задаёт редактор. [Проверка траектории в Rapier](https://rapier.rs/docs/user_guides/javascript/scene_queries_shape_casting/) | Задача 03 |
+| Ограничения граней | Weighted graphs in TypeScript solve center-coordinate differences independently on each project axis. | Задача 04 |
+| Геометрия `Space` | **`manifold-3d`** — кандидат для булевых операций над объёмами, если это понадобится редактору составного `Space`. [Репозиторий Manifold](https://github.com/elalish/manifold) | Решение в задаче о составном `Space` |
+| Сервер и интеграции | **Node.js и Fastify** для серверного API, **PostgreSQL** для облачных проектов и **MCP** для внешних агентов. [Fastify](https://fastify.dev/docs/latest/) · [Инструменты MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | При переходе к сервису |
+
+## Документы проекта
+
+- [Задача 01. Инициализация и базовый интерфейс](docs/tasks/01-project-setup.md)
+- [Задача 02. Объекты и редактирование геометрии](docs/tasks/02-object-editing.md)
+- [Задача 03. Столкновения при перемещении](docs/tasks/03-move-collisions.md)
+- [Задача 04. Параллельное ограничение по двум граням](docs/tasks/04-parallel-face-constraint.md)
+- [Задача 05. Групповое изменение размеров и фиксация габарита](docs/tasks/05-group-resize-and-fixed-dimension.md)
+- [Задача 06. Перемещение до плоскости](docs/tasks/06-move-to-plane.md)
+- [Задача 07. Буфер обмена и история действий](docs/tasks/07-clipboard-and-history.md)
+- [Архитектура и правила расширения](ARCHITECTURE.md)
+- [Бэклог](BACKLOG.md)

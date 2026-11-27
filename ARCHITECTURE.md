@@ -1,0 +1,81 @@
+# Архитектура Kitchen Builder
+
+Начинать разработку следует с [обзора проекта](README.md), текущего задания и этого документа. Базовый принцип — одно изменение проекта проходит через одни и те же команды и проверки независимо от того, пришло оно из 3D-вида, панели свойств или от ИИ-агента.
+
+## Слои приложения
+
+| Каталог | Ответственность |
+| --- | --- |
+| `src/domain/` | Модель проекта, детали, размеры, координаты, именованные грани, ограничения и правила их допустимости. Модуль на TypeScript с обычными сериализуемыми данными. |
+| `src/application/` | Команды редактора, применение правил модели, интерфейсы геометрических проверок, результаты операций и история проекта. |
+| `src/geometry/` | Реализации геометрических запросов и адаптер Rapier. Адаптер переводит данные проекта в представления библиотеки и возвращает результат в терминах проекта. |
+| `src/editor/` | React-интерфейс, дерево объектов, инспектор, 3D-вид и обработка указателя. Здесь хранится состояние интерфейса, включая выбор, камеру и текущий предпросмотр. |
+
+Интерфейс зависит от команд приложения, команды — от модели и интерфейсов проверок. Конкретные адаптеры подключаются в точке сборки приложения. Слои и каталоги создаются по мере появления кода с соответствующей ответственностью.
+
+## Модель и координаты
+
+- `Project` хранит объекты со стабильными ID. Базовый `Box` задаётся положением центра, тремя локальными размерами и ориентацией. Размеры положительные, числовые значения конечные.
+- Единица модели — миллиметр. В проекте X направлена по ширине, Y — по глубине, Z — вверх. Преобразование в систему координат 3D-сцены выполняется на границе редактора.
+- The viewport maps project coordinates `(x, y, z)` in millimeters to Three.js coordinates `(x, z, -y)` in meters. The demo box starts axis-aligned. The editor stores selected object IDs separately from the project data and shares the selection between the tree, viewport, and inspector.
+- Поворот на 90° вокруг оси проекта сохраняет локальные размеры и ID граней. Ориентация хранится дискретно, чтобы повторные четверть-повороты давали точное положение граней. Изменение размера с одной стороны сдвигает центр и удерживает противоположную грань.
+- A box orientation stores the three signed project axes corresponding to its positive local X, Y, and Z axes. A missing orientation is axis-aligned. A local face is identified by its axis and sign, so the same face remains addressable after a rotation.
+- Ссылки на грани состоят из ID объекта и имени локальной грани. Выбранная грань остаётся той же при изменении размеров и повороте. Геометрия сцены и коллайдеры строятся из модели.
+
+## Изменение проекта
+
+Ручки редактора и числовые поля преобразуют ввод в команды вроде `addBox`, `moveObject`, `resizeObject`, `rotateObject` и `removeObject`. Команда возвращает принятое изменение или причину ограничения. Для столкновений результат содержит достижимое положение и ID препятствий, чтобы интерфейс мог показать подсветку.
+
+Во время жеста редактор отображает предпросмотр. Завершение применяет одну операцию, а отмена жеста возвращает исходное состояние. Граница завершённой операции используется для истории из [задачи 07](docs/tasks/07-clipboard-and-history.md) и для будущего применения пакетов команд от агента.
+
+The editor displays preview geometry in the viewport and the inspector. A move preview applies each pointer delta to the last accepted preview position. A resize preview uses the committed project, so the opposite face stays fixed. Pointer release commits the accepted preview as one edit. Escape discards the preview. Editing a local dimension directly in Properties keeps the center fixed.
+
+A copy drag starts a duplicate at the source box and uses the ordinary move command for each pointer delta. The duplicate inherits the source's Fixed Dimension constraints with fresh IDs. Parallel Faces links stay with the original boxes. The editor previews the copy and commits it as one edit when released at a different position. The copy drag uses its own snapshot and leaves the clipboard available for paste.
+
+**Move by Distance** converts the signed marker and a value in millimeters into a project-axis delta. **Resize by Distance** adds the value to the committed dimension and passes the target size to the same face-anchored resize command as the drag tool. A single box uses its local axes, and a selection frame uses project axes. Both tools apply one command and use its collision and constraint result.
+
+Для [Move to Plane](docs/tasks/06-move-to-plane.md) слой приложения определяет цель по координате передней грани и исключает объекты, перемещаемые вместе с выбранным по этой оси. По найденной плоскости он рассчитывает сдвиг и применяет обычное перемещение. 3D-вид показывает ориентир предпросмотра, а результат команды определяет фактически достигнутое положение и подсветку препятствия.
+
+**Resize to Plane** использует тот же поиск цели и те же маркеры. Для поиска исключаются только детали, связанные с растягиваемой гранью и перемещающиеся вслед за ней. Команда преобразует направление проекта в локальную грань и передаёт целевой размер обычной команде изменения размера за грань. Противоположная грань остаётся на месте, а проверка пути ограничивает рост при столкновении.
+
+## Буфер обмена и история
+
+В [задаче 07](docs/tasks/07-clipboard-and-history.md) буфер содержит снимок выбранных объектов и ограничений, целиком относящихся к выделению. Вставка в одной операции обновляет ID и ссылки и размещает все копии с общим сдвигом. История учитывает завершённые изменения модели и отделена от состояния буфера, камеры и предпросмотра.
+
+Clipboard snapshots share immutable box and constraint data with the project. Paste remaps that data to fresh IDs and places the group using the 80 mm spacing shared with **Add box**. Cut uses the same removal command as Delete and removes every link touching the removed boxes.
+
+The editor records the project and selection before and after each committed change. Undo and redo restore those snapshots directly, preserving IDs and link references. A new model change clears redo history. Clipboard contents and ID counters are editor session state and remain current through undo and redo.
+
+## Ограничения и столкновения
+
+**Parallel Faces** задаёт разность координат плоскостей двух параллельных граней по одной оси. При нулевом смещении плоскости совпадают. По касательным осям детали могут скользить, а проекции выбранных граней могут располагаться рядом. Для боксов с четверть-поворотами расчёт ведётся отдельно по X, Y и Z. Независимые ограничения убирают свободу движения. Совместимые избыточные правила сохраняют ту же свободу, а противоречие возвращается как ошибка со ссылками на затронутые связи. Сценарий редактирования описан в [задаче 04](docs/tasks/04-parallel-face-constraint.md).
+
+Parallel Faces constraints store a stable ID, both local face references, a nonnegative offset, and the side relative to the reference face's outward normal. Older project objects may omit the constraints array. Face references are validated and measured separately from the solve. Rigid movement uses a graph of center-coordinate differences at the current dimensions. A compatible cycle adds no movement restrictions.
+
+Moving any box translates its entire connected component along each linked axis. Each axis is evaluated independently, so boxes can slide along the face wherever the other links allow it. Creating or editing a link holds the reference in place. Resizing a box anchors the requested geometry of that box. In either operation, the application solves both face displacements of each affected dependent along the linked axis. It uses the same difference-bound solver as group resize. Explicit links and Fixed Dimension are required. Other dimensions stay at their current values wherever the equations permit, in dependency order. Independent references remain anchored. Preview and apply run the same solve and report infeasible geometry or a blocking collision before committing an exact link.
+
+Moving a selection uses the same command path and collision sweep as moving one box. On each project axis, the moved set is the union of the selection and its connected boxes on that axis. Contact limits all selected boxes together, and the remaining tangential displacement can continue.
+
+The application initializes Rapier at startup and injects its query adapter into project commands. Quarter turns keep boxes aligned to project axes. The adapter sweeps each affected pair using its relative displacement. It casts the moving center against a Rapier cuboid expanded by the moving box's half extents and resolves candidate contacts in millimeters. The earliest contact stops that axis for the whole operation, then the command sweeps any remaining tangential displacement. Touching is allowed. Existing overlaps may maintain or reduce their penetration depth along an ordinary move. Shift bypasses collision blocking during move gestures while preserving the links. Applying a constraint or maintaining it during a geometry edit requires the full inferred translation to pass the sweep. The editor derives overlap and blocker highlights from the displayed project and command result.
+
+## Групповое изменение размеров
+
+В [задаче 05](docs/tasks/05-group-resize-and-fixed-dimension.md) рамка выделения вычисляется из геометрии выбранных боксов. Предпросмотр строится от исходного состояния боксов на начало жеста. Команда приложения принимает выделение, сторону рамки и целевой габарит. По выбранной оси в расчёте участвуют и координаты центров, и размеры. Смещения **Parallel Faces** и длины **Fixed Dimension** обязательны, а пропорциональный результат задаёт предпочтение при выборе допустимых размеров и положений.
+
+**Fixed Dimension** хранит ссылку на локальное ребро и длину в миллиметрах. Ребро задаётся направлением вдоль локальной оси и знаками двух поперечных координат. Эти данные позволяют подсвечивать то же ребро после поворота. Уникальность определяется парой «ID бокса и локальная ось». Ранее созданные ограничения с локальной гранью сохраняют блокировку по записанной оси. Столкновения при изменении размеров проверяются по пути изменяющихся границ с учётом движения обеих деталей в паре. Общая проверка применяется к одиночным и групповым операциям.
+
+The group command solves face displacements along the edited project axis. It holds an opposite boundary face and all unselected geometry in place and preserves links and locks. Opposing faces inside the selection that touch with positive area in the starting geometry share a displacement for that operation. The command finds the closest reachable extent first, keeps a common scale for unlocked dimensions where feasible, and projects the face positions toward a proportional resize. Both resize commands use the same continuous check for linearly changing face bounds. Group dimension fields use the same command as the handles, anchoring the negative side and reporting the achieved dimension. A numerical edit of a single box's local dimensions requires a collision-free result.
+
+## Допустимый объём Space
+
+`Space` задаёт разрешённый объём объединением одного или нескольких боксов с гранями, параллельными осям проекта. Составляющие сохраняют свои ID и грани, могут стыковаться и перекрываться. Сопряжение между составляющими использует те же правила, что и между мебельными деталями. Перекрытие составляющих формирует общий объём.
+
+Для мебели проверяется вхождение всего объёма каждой затронутой детали в объединение. Внутренние стыки проходимы, а границы помещения и вырезы в его форме ограничивают движение. Проверка траектории нужна и для границы `Space`, чтобы объект не перескакивал через участок вне допустимого объёма.
+
+## Правила расширения
+
+- Добавлять новое действие через команду приложения. Для новой геометрической библиотеки вводить адаптер у границы слоя, где она используется.
+- Переиспользовать правила и вычисления для числового ввода, перетаскивания и агента. Различия в поведении, например остановку жеста у препятствия, выражать в параметрах операции и её результате.
+- Хранить проектные данные отдельно от камеры, выделения и жеста. При добавлении сохранения версионировать формат и учитывать ранее сохранённые проекты.
+- Проверять новые правила на конкретных сценариях из задания. Для геометрии в первую очередь проверять границы, быстрые перемещения и операции с несколькими затронутыми деталями.
+- Существенное изменение архитектуры фиксировать здесь вместе с изменением кода. Работу, отложенную во время выполнения задачи, записывать в [бэклог](BACKLOG.md) с указанием, откуда она возникла.

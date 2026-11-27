@@ -1,0 +1,422 @@
+import {
+  Edges,
+  Grid,
+  OrbitControls,
+  OrthographicCamera,
+  PerspectiveCamera,
+} from '@react-three/drei'
+import { Canvas, useThree } from '@react-three/fiber'
+import { useEffect, useRef, useState } from 'react'
+import { MOUSE, TOUCH } from 'three'
+import type { Mesh } from 'three'
+import type { findPlaneTarget, PlaneEdit } from '../application/planeTarget'
+import type { ProjectCommand } from '../application/projectCommands'
+import { projectDimensions } from '../domain/project'
+import type { Axis, Box, BoxFace, EdgeReference, FaceReference, ParallelFaces, selectionFrame } from '../domain/project'
+import { BoxEdgePicker, EdgeHighlight } from './BoxEdgePicker'
+import { axisColors, BoxHandles } from './BoxHandles'
+import type { EditMode } from './BoxHandles'
+import { ConstraintMarkers } from './ConstraintMarkers'
+import { boxFaceFromSceneNormal, ConstraintOverlay } from './ConstraintOverlay'
+import type { FaceHighlights, FaceRole } from './ConstraintOverlay'
+import { DirectionHandles } from './DirectionHandles'
+import type { PlaneInput } from './DirectionHandles'
+import { PlaneOverlay } from './PlaneOverlay'
+import { boxRotation, millimetersPerMeter, toScenePosition } from './sceneCoordinates'
+
+const views = ['Perspective', 'Front', 'Top', 'Side'] as const
+type View = (typeof views)[number]
+type SceneVector = [number, number, number]
+
+const cameraTarget: SceneVector = [0.72, 0.36, -0.5]
+const cameraPositions: Record<View, SceneVector> = {
+  Perspective: [3.7, 2.45, 3.25],
+  Front: [0.72, 0.36, 5],
+  Top: [0.72, 5, -0.5],
+  Side: [5, 0.36, -0.5],
+}
+const sceneUp: SceneVector = [0, 1, 0]
+const topViewUp: SceneVector = [0, 0, -1]
+const orthoMouse = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
+const orthoTouch = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_PAN }
+const elevationGrids = {
+  Front: { position: [0, 0, -1], rotation: [Math.PI / 2, 0, 0] },
+  Side: { position: [0, 0, 0], rotation: [0, 0, -Math.PI / 2] },
+} satisfies Record<'Front' | 'Side', { position: SceneVector; rotation: SceneVector }>
+const formatDistance = new Intl.NumberFormat('en', { maximumFractionDigits: 3, useGrouping: false })
+const planeLabels = { moveToPlane: 'Move to Plane', resizeToPlane: 'Resize to Plane' }
+export const distanceLabels = { moveByDistance: 'Move by Distance', resizeByDistance: 'Resize by Distance' }
+export type DistanceEdit = keyof typeof distanceLabels
+type DirectionMode = PlaneEdit | DistanceEdit
+const editModes = ['Move', 'moveByDistance', 'moveToPlane', 'Resize', 'resizeByDistance', 'resizeToPlane'] as const
+
+function ViewCamera({ view }: { view: View }) {
+  const { width, height } = useThree((state) => state.size)
+  const aspect = Math.max(width, 1) / Math.max(height, 1)
+  const position = cameraPositions[view]
+
+  if (view === 'Perspective') {
+    // Keep the narrower dimension framed when the viewport becomes portrait.
+    const halfAngle = Math.PI * 37 / 360
+    const fov = Math.atan(Math.tan(halfAngle) / Math.min(aspect, 1)) * 360 / Math.PI
+    return <PerspectiveCamera makeDefault position={position} fov={fov} near={0.05} far={80} />
+  }
+
+  const halfWidth = 1.45 * Math.max(aspect, 1)
+  const halfHeight = 1.45 / Math.min(aspect, 1)
+
+  return (
+    <OrthographicCamera
+      makeDefault
+      manual
+      position={position}
+      up={view === 'Top' ? topViewUp : sceneUp}
+      left={-halfWidth}
+      right={halfWidth}
+      top={halfHeight}
+      bottom={-halfHeight}
+      near={0.05}
+      far={80}
+    />
+  )
+}
+
+function ProjectAxes() {
+  return (
+    <>
+      <mesh position={[1.2, 0.004, 0]}>
+        <boxGeometry args={[2.4, 0.004, 0.009]} />
+        <meshBasicMaterial color={axisColors[0]} />
+      </mesh>
+      <mesh position={[0, 0.004, -1.2]}>
+        <boxGeometry args={[0.009, 0.004, 2.4]} />
+        <meshBasicMaterial color={axisColors[1]} />
+      </mesh>
+      <mesh position={[0, 1, 0]}>
+        <boxGeometry args={[0.009, 2, 0.009]} />
+        <meshBasicMaterial color={axisColors[2]} />
+      </mesh>
+    </>
+  )
+}
+
+interface ViewportProps {
+  boxes: readonly Box[]
+  selectedBox: Box | undefined
+  selectedIds: readonly string[]
+  groupFrame?: NonNullable<ReturnType<typeof selectionFrame>>
+  lockedAxes: readonly Axis[]
+  blockerIds: readonly string[]
+  overlappingIds: ReadonlySet<string>
+  dragging: boolean
+  setDragging: (dragging: boolean) => void
+  onSelect: (id: string | null, toggle?: boolean) => void
+  onPreview: (command: ProjectCommand | null, copying?: boolean) => void
+  onCommitPreview: () => void
+  onClearBlockers: () => void
+  onOpenDirectionEdit: (mode: DirectionMode) => void
+  onCloseDirectionEdit: () => void
+  planeEdit?: {
+    type: PlaneEdit
+    preview?: ReturnType<typeof findPlaneTarget>
+    onPreview: (input: PlaneInput, direction: BoxFace | null) => void
+    onApply: (direction: BoxFace) => void
+  }
+  distanceEdit?: {
+    type: DistanceEdit
+    direction: BoxFace | null
+    onPick: (direction: BoxFace) => void
+  }
+  addingConstraint: boolean
+  onAddConstraint: () => void
+  constraints: readonly ParallelFaces[]
+  inspectedConstraintId: string | null
+  onInspectConstraint: (id: string, boxId: string) => void
+  faceHighlights?: FaceHighlights
+  edgeHighlight?: EdgeReference
+  onPickEdge?: (edge: EdgeReference) => void
+  offsetMarker?: number
+  faceSelection?: { role: FaceRole; onPick: (face: FaceReference) => void }
+}
+
+export function Viewport({
+  boxes, selectedBox, selectedIds, groupFrame, lockedAxes, blockerIds, overlappingIds, dragging, setDragging,
+  onSelect, onPreview, onCommitPreview, onClearBlockers,
+  onOpenDirectionEdit, onCloseDirectionEdit, planeEdit, distanceEdit,
+  addingConstraint, onAddConstraint, constraints, inspectedConstraintId, onInspectConstraint,
+  faceHighlights, edgeHighlight, onPickEdge, offsetMarker, faceSelection,
+}: ViewportProps) {
+  const [view, setView] = useState<View>('Perspective')
+  const [mode, setMode] = useState<EditMode>('Move')
+  const [hover, setHover] = useState<FaceReference | null>(null)
+  const handleLayer = useRef<HTMLDivElement>(null!)
+  const directionTriggers = useRef<Partial<Record<DirectionMode, HTMLButtonElement | null>>>({})
+  const boxMeshes = useRef(new Map<string, Mesh>())
+  const perspective = view === 'Perspective'
+  const planeMode = planeEdit?.type
+  const distanceMode = distanceEdit?.type
+  const directionMode = planeMode ?? distanceMode
+  const showGroupFrame = groupFrame && !addingConstraint
+  const worldGeometry = selectedBox && { center: selectedBox.center, dimensions: projectDimensions(selectedBox) }
+  const distanceGeometry = (distanceMode === 'resizeByDistance' ? selectedBox : worldGeometry) ?? groupFrame
+  const planeTool = planeMode === 'resizeToPlane' ? 'Resize' : 'Move'
+  const planePreview = planeEdit?.preview
+  const planeTarget = planePreview && 'target' in planePreview ? planePreview.target : undefined
+  const planeSource = planeTarget && boxes.find(({ id }) => id === planeTarget.face.boxId)
+  const planeStatus = planeTarget && planeSource
+    ? `${planeTool === 'Resize' ? '+' : ''}${formatDistance.format(Math.abs(planeTarget.delta))} mm · ${planeSource.name}`
+    : planePreview && 'error' in planePreview ? planePreview.error : ''
+
+  useEffect(() => {
+    if (!directionMode) return
+    const trigger = directionTriggers.current[directionMode]
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      onCloseDirectionEdit()
+      trigger?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [directionMode, onCloseDirectionEdit])
+
+  return (
+    <section className="viewport" aria-labelledby="viewport-title">
+      <header className="viewport-header">
+        <h2 id="viewport-title">Viewport</h2>
+        <div className="view-switcher" role="group" aria-label="Editing mode">
+          {editModes.map((option) => option !== 'Move' && option !== 'Resize' ? (
+            <button
+              key={option}
+              ref={(button) => { directionTriggers.current[option] = button }}
+              type="button"
+              disabled={!(selectedBox || (groupFrame && (option === 'moveByDistance' || option === 'resizeByDistance'))) ||
+                dragging || addingConstraint}
+              aria-pressed={directionMode === option}
+              aria-controls={planeMode === option ? 'plane-directions'
+                : distanceMode === option ? 'distance-directions' : undefined}
+              onClick={() => directionMode === option ? onCloseDirectionEdit() : onOpenDirectionEdit(option)}
+            >
+              {option === 'moveByDistance' || option === 'resizeByDistance' ? distanceLabels[option] : planeLabels[option]}
+            </button>
+          ) : (
+            <button
+              key={option}
+              type="button"
+              disabled={!selectedIds.length || dragging || addingConstraint}
+              aria-pressed={!addingConstraint && !directionMode && option === mode}
+              onClick={() => {
+                if (directionMode) onCloseDirectionEdit()
+                setMode(option)
+              }}
+            >
+              {option}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={!boxes.length || dragging || addingConstraint}
+            aria-pressed={addingConstraint}
+            onClick={onAddConstraint}
+          >
+            Add Constraint
+          </button>
+        </div>
+        <div className="view-switcher" role="group" aria-label="Camera view">
+          {views.map((option) => (
+            <button key={option} type="button" disabled={dragging} aria-pressed={option === view} onClick={() => setView(option)}>
+              {option}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <div className="scene" data-picking-constraint={!!(faceSelection || onPickEdge)}>
+        <Canvas
+          aria-label="3D project scene"
+          style={{ position: 'absolute', inset: 0 }}
+          dpr={[1, 2]}
+          frameloop="demand"
+          shadows
+          onPointerMissed={(event) => {
+            if (!addingConstraint && !event.ctrlKey && !event.metaKey) onSelect(null)
+          }}
+          fallback={<p className="scene-fallback">WebGL is required to display the 3D scene.</p>}
+        >
+          <color attach="background" args={['#182029']} />
+          <ViewCamera key={`camera-${view}`} view={view} />
+          <OrbitControls
+            key={`controls-${view}`}
+            target={cameraTarget}
+            enabled={!dragging}
+            enableRotate={perspective}
+            mouseButtons={perspective ? undefined : orthoMouse}
+            touches={perspective ? undefined : orthoTouch}
+            minDistance={0.8}
+            maxDistance={25}
+            minZoom={0.15}
+            maxZoom={16}
+            dampingFactor={0.15}
+            maxPolarAngle={perspective ? (5 * Math.PI) / 6 : Math.PI / 2}
+          />
+          <ambientLight intensity={1.35} />
+          <directionalLight position={[-3, 5, 3]} intensity={2} castShadow shadow-bias={-0.0003} />
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
+            <planeGeometry args={[80, 80]} />
+            <shadowMaterial transparent opacity={0.25} />
+          </mesh>
+          <Grid
+            {...(view === 'Front' || view === 'Side' ? elevationGrids[view] : {})}
+            args={[10, 10]}
+            infiniteGrid
+            cellSize={0.1}
+            cellThickness={0.55}
+            cellColor="#354352"
+            sectionSize={0.5}
+            sectionThickness={1.05}
+            sectionColor="#647180"
+            fadeDistance={16}
+            fadeStrength={1.4}
+          />
+          <ProjectAxes />
+          {boxes.map((box) => {
+            const [width, depth, height] = box.dimensions
+            const selected = selectedBox ? selectedBox.id === box.id : selectedIds.includes(box.id)
+            const overlapping = overlappingIds.has(box.id)
+            const blocking = blockerIds.includes(box.id)
+            const color = overlapping ? '#c94746' : blocking ? '#e5b24a' : selected ? '#e87937' : '#9a7259'
+            const edgeColor = overlapping ? '#ffb2b0' : blocking ? '#ffe49a' : selected ? '#ffe0a6' : '#ceaa8b'
+
+            return (
+              <mesh
+                key={box.id}
+                ref={(mesh) => {
+                  if (mesh) boxMeshes.current.set(box.id, mesh)
+                  else boxMeshes.current.delete(box.id)
+                }}
+                position={toScenePosition(box.center)}
+                quaternion={boxRotation(box)}
+                castShadow
+                onPointerMove={faceSelection ? (event) => {
+                  event.stopPropagation()
+                  if (!event.face) return
+                  const face = boxFaceFromSceneNormal(event.face.normal)
+                  setHover((prior) => prior?.boxId === box.id && prior.axis === face.axis && prior.side === face.side
+                    ? prior : { ...face, boxId: box.id })
+                } : undefined}
+                onPointerOut={faceSelection ? () => setHover((prior) => prior?.boxId === box.id ? null : prior) : undefined}
+                onClick={(event) => {
+                  if (event.delta > 2) return
+                  event.stopPropagation()
+                  if (faceSelection && event.face) {
+                    setHover(null)
+                    faceSelection.onPick({ ...boxFaceFromSceneNormal(event.face.normal), boxId: box.id })
+                  } else if (!addingConstraint) {
+                    onSelect(box.id, event.ctrlKey || event.metaKey)
+                  }
+                }}
+              >
+                <boxGeometry args={[width / millimetersPerMeter, height / millimetersPerMeter, depth / millimetersPerMeter]} />
+                <meshStandardMaterial color={color} roughness={0.82} />
+                <Edges color={edgeColor} />
+              </mesh>
+            )
+          })}
+          {showGroupFrame && (
+            <mesh position={toScenePosition(groupFrame.center)}>
+              <boxGeometry args={[
+                groupFrame.dimensions[0] / millimetersPerMeter, groupFrame.dimensions[2] / millimetersPerMeter,
+                groupFrame.dimensions[1] / millimetersPerMeter,
+              ]} />
+              <meshBasicMaterial visible={false} />
+              <Edges color="#ffe0a6" lineWidth={2} transparent opacity={0.85} depthTest={false} />
+            </mesh>
+          )}
+          <ConstraintOverlay
+            boxes={boxes}
+            highlights={directionMode ? undefined : faceHighlights}
+            hover={faceSelection && hover ? { face: hover, role: faceSelection.role } : null}
+            signedOffset={offsetMarker}
+          />
+          {planeTarget && planeSource && selectedBox && (
+            <PlaneOverlay box={selectedBox} source={planeSource} target={planeTarget} />
+          )}
+          {planeEdit && selectedBox && worldGeometry && (
+            <DirectionHandles
+              key={`${planeEdit.type}/${selectedBox.id}`}
+              geometry={worldGeometry}
+              portal={handleLayer}
+              tool={`${planeTool} to plane`}
+              groupId="plane-directions"
+              status={planeStatus}
+              onPreview={planeEdit.onPreview}
+              onApply={planeEdit.onApply}
+            />
+          )}
+          {distanceEdit && distanceGeometry && (
+            <DirectionHandles
+              key={`${distanceEdit.type}/${JSON.stringify(selectedIds)}`}
+              geometry={distanceGeometry}
+              portal={handleLayer}
+              tool={distanceLabels[distanceEdit.type]}
+              groupId="distance-directions"
+              selected={distanceEdit.direction}
+              lockedAxes={distanceEdit.type === 'resizeByDistance' && selectedBox ? lockedAxes : undefined}
+              onApply={distanceEdit.onPick}
+            />
+          )}
+          {!directionMode && edgeHighlight && <EdgeHighlight boxes={boxes} edge={edgeHighlight} />}
+          {onPickEdge && <BoxEdgePicker boxes={boxes} boxMeshes={boxMeshes} selected={edgeHighlight} onPick={onPickEdge} />}
+          {!addingConstraint && !directionMode && constraints.length > 0 && (
+            <ConstraintMarkers
+              boxes={boxes}
+              constraints={constraints}
+              boxMeshes={boxMeshes}
+              portal={handleLayer}
+              inspectedId={inspectedConstraintId}
+              dragging={dragging}
+              onInspect={onInspectConstraint}
+            />
+          )}
+          {!addingConstraint && !directionMode && (selectedBox || groupFrame) && (
+            <BoxHandles
+              key={JSON.stringify(selectedIds)}
+              target={selectedBox ? { box: selectedBox, lockedAxes } : { frame: groupFrame!, ids: selectedIds }}
+              mode={mode}
+              portal={handleLayer}
+              setDragging={setDragging}
+              onPreview={onPreview}
+              onCommitPreview={onCommitPreview}
+              onClearBlockers={onClearBlockers}
+            />
+          )}
+        </Canvas>
+
+        <div className="handle-layer" ref={handleLayer} />
+        <div className="axis-legend" aria-label="Project axes">
+          {['X Width', 'Y Depth', 'Z Height'].map((axis, index) => (
+            <span key={axis} style={{ color: axisColors[index] }}>{axis}</span>
+          ))}
+        </div>
+      </div>
+
+      <div className="viewport-footer">
+        <div className="navigation-hints">
+          {perspective ? <span><kbd>Drag</kbd> Orbit</span> : <span><kbd>Drag</kbd> Pan</span>}
+          {perspective && <span><kbd>Right drag</kbd> Pan</span>}
+          <span><kbd>Scroll</kbd> Zoom</span>
+          {addingConstraint && <span><kbd>Esc</kbd> Cancel constraint</span>}
+          {planeMode && <span><kbd>Click a marker</kbd> {planeTool} to plane</span>}
+          {distanceMode && <span><kbd>Click a marker</kbd> Enter distance</span>}
+          {directionMode && <span><kbd>Esc</kbd> Exit mode</span>}
+          {!addingConstraint && !directionMode && selectedBox && <span><kbd>Drag a handle</kbd> {mode === 'Move' ? 'Move box' : 'Resize box'}</span>}
+          {!directionMode && showGroupFrame && <span><kbd>Drag a handle</kbd> {mode === 'Move' ? 'Move selection' : 'Resize selection'}</span>}
+          {!addingConstraint && !directionMode && (selectedBox || groupFrame) && mode === 'Move' && <>
+            {selectedBox && <span><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + drag to copy</span>}
+            <span><kbd>Shift</kbd> Force movement</span>
+          </>}
+        </div>
+        <span className="grid-label">Grid · 100 mm</span>
+      </div>
+    </section>
+  )
+}
