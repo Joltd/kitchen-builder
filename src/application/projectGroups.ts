@@ -1,3 +1,4 @@
+import { hasMixedBoxKinds } from '../domain/project'
 import type { Box, Group, Project } from '../domain/project'
 import { ancestors, indexProjectTree, subtreeIds } from '../domain/projectTree'
 
@@ -9,7 +10,7 @@ export function resolveGroupSelection(project: Project, ids: readonly string[]):
   if (!ids.every((id) => tree.byId.has(id)) || boxes.length < (hasGroup ? 1 : 2)) {
     return { error: 'Select a group or at least two existing boxes.' }
   }
-  if (boxes.some(({ kind }) => kind !== boxes[0].kind)) {
+  if (hasMixedBoxKinds(boxes)) {
     return { error: 'Edit furniture and Space boxes separately.' }
   }
   return { boxes }

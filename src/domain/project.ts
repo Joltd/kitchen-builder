@@ -18,6 +18,7 @@ export interface Box {
   readonly kind: 'box' | 'spaceBox'
   readonly name: string
   readonly parentId?: string
+  readonly tagIds?: readonly string[]
   readonly center: ProjectVector
   readonly dimensions: ProjectVector
   // Each entry maps a positive local axis to a signed project axis (±1, ±2, ±3).
@@ -184,6 +185,16 @@ export interface Project {
   readonly objects: readonly Box[]
   readonly groups?: readonly Group[]
   readonly constraints?: readonly Constraint[]
+  readonly tags?: readonly Tag[]
+}
+
+export interface Tag {
+  readonly id: string
+  readonly name: string
+}
+
+export function tagNameKey(name: string) {
+  return name.trim().toLowerCase()
 }
 
 export interface Group {
@@ -194,3 +205,7 @@ export interface Group {
 }
 
 export type ProjectNode = Box | Group
+
+export function hasMixedBoxKinds(boxes: readonly Box[]) {
+  return boxes.some(({ kind }) => kind !== boxes[0].kind)
+}

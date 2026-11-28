@@ -9,9 +9,10 @@ import type { ProjectClipboard, ProjectCommand } from '../application/projectCom
 import { recordProjectEdit, stepProjectHistory } from '../application/projectHistory'
 import type { ProjectHistory } from '../application/projectHistory'
 import { outsideSpaceIds } from '../application/spacePlacement'
-import { axes, axisVector, constraintIncludes, fixedDimension, selectionFrame, withAxis } from '../domain/project'
-import type { Axis, Box, BoxFace, Constraint, EdgeReference, FaceReference, Group, ParallelFaces, Project } from '../domain/project'
+import { axes, axisVector, constraintIncludes, fixedDimension, hasMixedBoxKinds, selectionFrame, withAxis } from '../domain/project'
+import type { Axis, Box, BoxFace, Constraint, EdgeReference, FaceReference, Group, ParallelFaces, Project, Tag } from '../domain/project'
 import { ancestors, indexProjectTree, subtreeIds } from '../domain/projectTree'
+import { BoxTags } from './BoxTags'
 import { ConstraintForm, ConstraintList, constraintCommand } from './ConstraintInspector'
 import type { ConstraintDraft } from './ConstraintInspector'
 import { directionLabel } from './DirectionHandles'
@@ -139,15 +140,17 @@ function NameField({ name, onCommit }: { name: string; onCommit: (name: string) 
   )
 }
 
-function Inspector({ box, lockedAxes, group, error, onCommand, form, tool, constraints }: {
+function Inspector({ box, lockedAxes, group, tag, tagEditor, error, onCommand, form, tool, constraints }: {
   box: Box | undefined
   lockedAxes: readonly Axis[]
   group?: {
     ids: readonly string[]
-    frame: NonNullable<ReturnType<typeof selectionFrame>>
+    frame?: NonNullable<ReturnType<typeof selectionFrame>>
     node?: Group
     boxCount: number
   }
+  tag?: Tag
+  tagEditor?: ReactNode
   error: string | null
   onCommand: (command: ProjectCommand) => void
   form?: ReactNode
@@ -155,12 +158,25 @@ function Inspector({ box, lockedAxes, group, error, onCommand, form, tool, const
   constraints?: ReactNode
 }) {
   const rename = (id: string, name: string) => onCommand({ type: 'renameNode', id, name })
+  const groupFrame = group?.frame
   return (
     <aside className="panel inspector" aria-labelledby="inspector-title">
       <h2 className="panel-heading" id="inspector-title">Properties</h2>
       {tool}
-      {form ?? (group ? (
-        <div className="inspector-body" key={JSON.stringify(group.ids)}>
+      {form ?? (tag ? (
+        <div className="inspector-body" key={`tag/${tag.id}`}>
+          <div className="object-heading">
+            <span className="tag-icon" aria-hidden="true" />
+            <div>
+              <NameField name={tag.name} onCommit={(name) => onCommand({ type: 'renameTag', id: tag.id, name })} />
+              <p>Tag</p>
+            </div>
+          </div>
+          {tagEditor}
+          {error && <p className="edit-error" role="alert">{error}</p>}
+        </div>
+      ) : group ? (
+        <div className="inspector-body" key={`group/${JSON.stringify(group.ids)}`}>
           <div className="object-heading">
             <span className={group.node ? 'folder-icon' : 'box-icon'} aria-hidden="true" />
             {group.node ? (
@@ -170,22 +186,25 @@ function Inspector({ box, lockedAxes, group, error, onCommand, form, tool, const
               </div>
             ) : <h3>{group.boxCount} boxes selected</h3>}
           </div>
-          <section className="measurement-section">
-            <h3>Selection bounds</h3>
-            {axes.map((axis) => (
-              <Measurement
-                key={axis}
-                axis={axisNames[axis]}
-                label={dimensionNames[axis]}
-                value={group.frame.dimensions[axis]}
-                onCommit={(size) => onCommand({ type: 'resizeGroup', ids: group.ids, face: { axis, side: 1 }, size })}
-              />
-            ))}
-          </section>
+          {groupFrame && (
+            <section className="measurement-section">
+              <h3>Selection bounds</h3>
+              {axes.map((axis) => (
+                <Measurement
+                  key={axis}
+                  axis={axisNames[axis]}
+                  label={dimensionNames[axis]}
+                  value={groupFrame.dimensions[axis]}
+                  onCommit={(size) => onCommand({ type: 'resizeGroup', ids: group.ids, face: { axis, side: 1 }, size })}
+                />
+              ))}
+            </section>
+          )}
+          {tagEditor}
           {error && <p className="edit-error" role="alert">{error}</p>}
         </div>
       ) : box ? (
-        <div className="inspector-body" key={box.id}>
+        <div className="inspector-body" key={`box/${box.id}`}>
           <div className="object-heading">
             <span className={box.kind === 'spaceBox' ? 'space-box-icon' : 'box-icon'} aria-hidden="true" />
             <div>
@@ -222,6 +241,7 @@ function Inspector({ box, lockedAxes, group, error, onCommand, form, tool, const
               />
             ))}
           </section>
+          {tagEditor}
           {error && <p className="edit-error" role="alert">{error}</p>}
           {constraints}
         </div>
@@ -245,6 +265,7 @@ interface EditorState {
   initialProject: Project
   project: Project
   selectedIds: readonly string[]
+  selectedTagId: string | null
   clipboard: ProjectClipboard | null
   history: ProjectHistory
   preview: GesturePreview | null
@@ -272,6 +293,7 @@ type EditAction = keyof typeof editActions
 
 type EditorAction =
   | { type: 'select'; id: string | null; toggle?: boolean }
+  | { type: 'selectTag'; id: string }
   | { type: 'openProject'; project: Project }
   | { type: EditAction }
   | { type: 'preview'; command: ProjectCommand | null; copying?: boolean }
@@ -339,10 +361,10 @@ function allocateCopyIds(state: EditorState, clipboard: ProjectClipboard) {
 function selectNodes(project: Project, selectedIds: readonly string[], id: string, toggle?: boolean) {
   if (!toggle) return [id]
   const tree = indexProjectTree(project)
-  const space = tree.byId.get(id)?.kind === 'spaceBox'
-  if (selectedIds.some((selectedId) => (tree.byId.get(selectedId)?.kind === 'spaceBox') !== space)) return [id]
   const selected = new Set(selectedIds)
   if (selected.delete(id)) return [...selected]
+  const space = tree.byId.get(id)?.kind === 'spaceBox'
+  if (selectedIds.some((selectedId) => (tree.byId.get(selectedId)?.kind === 'spaceBox') !== space)) return [id]
 
   // If the item was selected through a parent, leave its sibling branches selected.
   const parents = ancestors(tree, id)
@@ -398,7 +420,7 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
   switch (action.type) {
     case 'openProject':
       return {
-        ...state, project: action.project, selectedIds: [],
+        ...state, project: action.project, selectedIds: [], selectedTagId: null,
         draft: null, inspectedConstraintId: null, directionEdit: null, preview: null, blockerIds: [], error: null,
       }
     case 'undo':
@@ -406,14 +428,14 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
       const step = stepProjectHistory(state.history, action.type)
       if (!step) return state
       return {
-        ...state, ...step.revision, history: step.history,
+        ...state, ...step.revision, history: step.history, selectedTagId: step.revision.selectedTagId ?? null,
         draft: null, inspectedConstraintId: null, directionEdit: null, preview: null, blockerIds: [], error: null,
       }
     }
     case 'copy':
     case 'cut': {
       const clipboard = copyBoxes(state.project, state.selectedIds)
-      if (!clipboard) return state
+      if (!clipboard || hasMixedBoxKinds(clipboard.objects)) return state
       if (action.type === 'copy') return { ...state, clipboard }
       const next = edit(state, { type: 'commit', command: { type: 'removeObjects', ids: state.selectedIds } }, collisions)
       return next.project === state.project ? next : { ...next, clipboard }
@@ -434,7 +456,13 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
         ? { ...distanceEdit, direction: null }
         : planeEdit && selectedIds.length > 0 ? { ...planeEdit, ...idlePlaneInputs }
           : selectedIds.length > 0 ? rotationEdit : null)
-      return { ...state, selectedIds, inspectedConstraintId: null, preview: null, directionEdit, blockerIds: [], error: null }
+      return { ...state, selectedIds, selectedTagId: null, inspectedConstraintId: null, preview: null, directionEdit, blockerIds: [], error: null }
+    }
+    case 'selectTag': {
+      if (state.draft || !state.project.tags?.some(({ id }) => id === action.id)) return state
+      const selectedIds = state.project.objects.filter(({ tagIds }) => tagIds?.includes(action.id)).map(({ id }) => id)
+      return { ...state, selectedIds, selectedTagId: action.id, inspectedConstraintId: null,
+        preview: null, directionEdit: null, blockerIds: [], error: null }
     }
     case 'openDirectionEdit': {
       const { mode } = action
@@ -511,7 +539,7 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
       return { ...state, draft: null, error: null, blockerIds: [] }
     case 'inspectConstraint':
       if (state.draft) return state
-      return { ...state, selectedIds: action.boxId ? [action.boxId] : state.selectedIds,
+      return { ...state, selectedIds: action.boxId ? [action.boxId] : state.selectedIds, selectedTagId: null,
         inspectedConstraintId: action.id, directionEdit: null, error: null }
     case 'preview': {
       if (state.draft) return state
@@ -548,7 +576,7 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
       const box = project.objects.find(({ id }) => id === copy.id)
       if (!source || !box || box.center.every((value, axis) => value === source.center[axis])) return next
       const { nextBoxNumber, nextConstraintNumber } = copy
-      return { ...next, project, selectedIds: [copy.id], inspectedConstraintId: null, nextBoxNumber, nextConstraintNumber }
+      return { ...next, project, selectedIds: [copy.id], selectedTagId: null, inspectedConstraintId: null, nextBoxNumber, nextConstraintNumber }
     }
     case 'clearBlockers':
       return state.blockerIds.length ? { ...state, blockerIds: [] } : state
@@ -622,7 +650,8 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
       const moveBlocker = action.type === 'applyDistance' && moving
         ? state.project.objects.find(({ id }) => id === blockerId) : undefined
       return {
-        ...state, project: result.project, selectedIds, inspectedConstraintId, draft: null, preview: null,
+        ...state, project: result.project, selectedIds, selectedTagId: selectedIds === state.selectedIds ? state.selectedTagId : null,
+        inspectedConstraintId, draft: null, preview: null,
         directionEdit: action.type === 'applyDistance' && distanceEdit
           ? { ...distanceEdit, direction: null } : directionEdit,
         blockerIds: result.blockerIds ?? [],
@@ -644,6 +673,7 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
     initialProject: project,
     project,
     selectedIds: [],
+    selectedTagId: null,
     clipboard: null,
     history: { past: [], future: [] },
     preview: null,
@@ -688,7 +718,8 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
   const secondRulerBox = boxes.find(({ id }) => id === secondFace?.boxId)
   const rulerMeasurement = firstFace && secondFace && firstRulerBox && secondRulerBox
     ? measurePlanes(firstRulerBox, firstFace, secondRulerBox, secondFace) : undefined
-  const groupFrame = !selectedBox ? selectionFrame(selectedBoxes) : undefined
+  const mixedSelection = hasMixedBoxKinds(selectedBoxes)
+  const groupFrame = !selectedBox && !mixedSelection ? selectionFrame(selectedBoxes) : undefined
   const group = groupFrame && { ids: selectedIds, frame: groupFrame }
   const lockedAxes = selectedBox ? axes.filter((axis) => fixedDimension(gestureProject, selectedBox.id, axis)) : []
   const spaceCount = boxes.filter(({ kind }) => kind === 'spaceBox').length
@@ -701,6 +732,8 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
   const pickEdge = useCallback((edge: EdgeReference) => dispatch({ type: 'pickEdge', edge }), [])
   const cancelConstraint = () => dispatch({ type: 'cancelConstraint' })
   const constraints = state.project.constraints ?? noConstraints
+  const tags = state.project.tags ?? []
+  const selectedTag = tags.find(({ id }) => id === state.selectedTagId)
   const links = selectedBox ? (gestureProject.constraints ?? noConstraints)
     .filter((constraint) => constraintIncludes(constraint, selectedBox.id)) : []
   const inspected = links.find(({ id }) => id === state.inspectedConstraintId)
@@ -716,8 +749,8 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
   const editActionEnabled: Record<EditAction, boolean> = {
     undo: state.history.past.length > 0,
     redo: state.history.future.length > 0,
-    copy: selectedIds.length > 0,
-    cut: selectedIds.length > 0,
+    copy: selectedIds.length > 0 && !mixedSelection,
+    cut: selectedIds.length > 0 && !mixedSelection,
     paste: state.clipboard !== null,
   }
 
@@ -798,6 +831,9 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
             outsideIds={outsideIds}
             disabled={!!draft || dragging}
             onSelect={(id, toggle) => dispatch({ type: 'select', id, toggle })}
+            tags={tags}
+            selectedTagId={state.selectedTagId}
+            onSelectTag={(id) => dispatch({ type: 'selectTag', id })}
           />
           <p className="project-count">{objectCount} {objectCount === 1 ? 'object' : 'objects'} · {spaceCount} Space {spaceCount === 1 ? 'box' : 'boxes'}</p>
         </aside>
@@ -857,10 +893,15 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
         />
         <Inspector
           box={selectedBox}
+          tag={selectedTag}
+          tagEditor={selectedBoxes.length > 0 && (
+            <BoxTags boxes={selectedBoxes} ids={displayedSelection} tags={tags} disabled={dragging} onCommand={commit} />
+          )}
           lockedAxes={lockedAxes}
-          group={group && {
-            ...group, node: selectedNode?.kind === 'group' ? selectedNode : undefined, boxCount: selectedBoxes.length,
-          }}
+          group={!selectedBox && selectedBoxes.length > 0 ? {
+            ids: selectedIds, frame: groupFrame, node: selectedNode?.kind === 'group' ? selectedNode : undefined,
+            boxCount: selectedBoxes.length,
+          } : undefined}
           error={distanceEdit ? null : state.error}
           onCommand={commit}
           tool={distanceEdit && <DistanceForm

@@ -45,6 +45,80 @@ function group(project, id, ids) {
   return apply(project, { type: 'groupNodes', id, name: id, ids })
 }
 
+test('boxes and Space boxes share tags, with assignments and renames in history', () => {
+  const space = { ...box('space', [0, 0, 0]), kind: 'spaceBox' }
+  const initial = { ...ungrouped, objects: [...ungrouped.objects, space] }
+  const first = apply(initial, { type: 'createTag', boxId: 'left', id: 'wood', name: '  Wood  ' })
+  const second = apply(first, { type: 'createTag', boxId: 'left', id: 'front', name: 'Front' })
+  const tagged = apply(second, { type: 'createTag', boxId: 'space', id: 'unused', name: 'WOOD' })
+  assert.deepEqual(tagged.tags, [{ id: 'wood', name: 'Wood' }, { id: 'front', name: 'Front' }])
+  assert.deepEqual(tagged.objects[0].tagIds, ['wood', 'front'])
+  assert.deepEqual(tagged.objects.at(-1).tagIds, ['wood'])
+  assert.equal(apply(tagged, { type: 'assignTag', boxId: 'space', tagId: 'wood' }), tagged)
+
+  const renamed = apply(tagged, { type: 'renameTag', id: 'wood', name: 'Oak' })
+  assert.equal(renamed.tags[0].name, 'Oak')
+  assert.equal(renamed.objects, tagged.objects)
+  assert.equal(applyProjectCommand(renamed, { type: 'renameTag', id: 'front', name: ' OAK ' }, collisions).ok, false)
+  const before = { project: tagged, selectedIds: [], selectedTagId: 'wood' }
+  const after = { ...before, project: renamed }
+  const undoRename = stepProjectHistory(recordProjectEdit(emptyHistory, before, after), 'undo')
+  assert.deepEqual(undoRename.revision, before)
+  assert.deepEqual(stepProjectHistory(undoRename.history, 'redo').revision, after)
+
+  const detached = apply(renamed, { type: 'unassignTag', boxId: 'space', tagId: 'wood' })
+  assert.deepEqual(detached.objects.at(-1).tagIds, [])
+  assert.equal(detached.tags, renamed.tags)
+  const undoDetach = stepProjectHistory(recordProjectEdit(emptyHistory,
+    { project: renamed, selectedIds: ['space'] }, { project: detached, selectedIds: ['space'] }), 'undo')
+  assert.equal(undoDetach.revision.project, renamed)
+  const removed = apply(detached, { type: 'removeObject', id: 'left' })
+  assert.equal(removed.tags, renamed.tags)
+})
+
+test('pasting tagged boxes keeps current names and merges or imports tags in another project', () => {
+  const first = apply(ungrouped, { type: 'createTag', boxId: 'left', id: 'oak', name: 'Oak' })
+  const source = apply(first, { type: 'createTag', boxId: 'left', id: 'front', name: 'Front' })
+  const clipboard = copyBoxes(source, ['left'])
+  const paste = { type: 'pasteBoxes', clipboard, boxIds: ['copy'], constraintIds: [] }
+  const renamed = apply(source, { type: 'renameTag', id: 'oak', name: 'Solid oak' })
+  const within = apply(renamed, paste)
+  assert.deepEqual(within.objects.at(-1).tagIds, ['oak', 'front'])
+  assert.equal(within.tags, renamed.tags)
+  const across = apply({ name: 'Destination', objects: [], tags: [{ id: 'destination-oak', name: 'OAK' }] }, paste)
+  assert.deepEqual(across.objects[0].tagIds, ['destination-oak', 'front'])
+  assert.deepEqual(across.tags, [{ id: 'destination-oak', name: 'OAK' }, { id: 'front', name: 'Front' }])
+})
+
+test('tag commands apply once to each selected box, including descendants of nested groups', () => {
+  const initial = { ...ungrouped, objects: [...ungrouped.objects, box('outside', [410, 30, 40])] }
+  const inner = group(initial, 'inner', ['left', 'middle'])
+  const nested = group(inner, 'outer', ['inner', 'right'])
+  const partial = apply(nested, { type: 'createTag', ids: ['left', 'outside'], id: 'oak', name: 'Oak' })
+  const before = { project: partial, selectedIds: ['outer'] }
+  const assigned = apply(partial, { type: 'assignTag', ids: ['outer', 'left'], tagId: 'oak' })
+  assert.deepEqual(assigned.objects.map(({ tagIds }) => tagIds), [['oak'], ['oak'], ['oak'], ['oak']])
+  assert.equal(assigned.objects[0], partial.objects[0])
+  assert.equal(assigned.objects[3], partial.objects[3])
+  assert.equal(apply(assigned, { type: 'assignTag', ids: ['outer'], tagId: 'oak' }), assigned)
+  const after = { ...before, project: assigned }
+  const history = recordProjectEdit(emptyHistory, before, after)
+  assert.equal(history.past.length, 1)
+  const undo = stepProjectHistory(history, 'undo')
+  assert.deepEqual(undo.revision, before)
+  assert.deepEqual(stepProjectHistory(undo.history, 'redo').revision, after)
+
+  const removed = apply(partial, { type: 'unassignTag', ids: ['outer'], tagId: 'oak' })
+  assert.deepEqual(removed.objects.map(({ tagIds }) => tagIds), [[], undefined, undefined, ['oak']])
+  assert.equal(removed.tags, partial.tags)
+  assert.equal(apply(removed, { type: 'unassignTag', ids: ['outer'], tagId: 'oak' }), removed)
+  const created = apply(removed, { type: 'createTag', ids: ['outer'], id: 'panel', name: 'Panel' })
+  assert.equal(created.tags.filter(({ id }) => id === 'panel').length, 1)
+  assert.deepEqual(created.objects.map(({ tagIds }) => tagIds), [['panel'], ['panel'], ['panel'], ['oak']])
+  assert.equal(applyProjectCommand(partial, { type: 'unassignTag', ids: ['left', 'missing'], tagId: 'oak' }, collisions).ok, false)
+  assert.deepEqual(partial.objects[0].tagIds, ['oak'])
+})
+
 test('grouping preserves geometry, nests groups and records names and membership in history', () => {
   const inner = group(ungrouped, 'inner', ['left', 'middle'])
   const nested = group(inner, 'outer', ['inner', 'left', 'right'])

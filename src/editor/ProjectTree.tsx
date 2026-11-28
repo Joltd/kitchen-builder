@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { Tag } from '../domain/project'
 import type { ProjectTreeIndex } from '../domain/projectTree'
 
 interface ProjectTreeProps {
@@ -12,9 +13,14 @@ interface ProjectTreeProps {
   onSelect: (id: string, toggle: boolean) => void
 }
 
-export function ProjectTree(props: ProjectTreeProps) {
+export function ProjectTree({ tags, selectedTagId, onSelectTag, ...props }: ProjectTreeProps & {
+  tags: readonly Tag[]
+  selectedTagId: string | null
+  onSelectTag: (id: string) => void
+}) {
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set())
   const [spacesExpanded, setSpacesExpanded] = useState(true)
+  const [tagsExpanded, setTagsExpanded] = useState(true)
 
   function toggleGroup(id: string) {
     setCollapsedGroups((current) => {
@@ -29,13 +35,32 @@ export function ProjectTree(props: ProjectTreeProps) {
     <>
       <div className="project-name">Project</div>
       <ProjectTreeBranch {...branchProps} />
-      <button type="button" className="project-name space-branch" aria-expanded={spacesExpanded}
+      <button type="button" className="project-name tree-section-toggle space-branch" aria-expanded={spacesExpanded}
         onClick={() => setSpacesExpanded((expanded) => !expanded)}>
         <span className="tree-chevron" aria-hidden="true" />
         <span className="folder-icon" aria-hidden="true" />
         Spaces
       </button>
       {spacesExpanded && <ProjectTreeBranch {...branchProps} spaces />}
+      <button type="button" className="project-name tree-section-toggle" aria-expanded={tagsExpanded}
+        onClick={() => setTagsExpanded((expanded) => !expanded)}>
+        <span className="tree-chevron" aria-hidden="true" />
+        <span className="tag-icon" aria-hidden="true" />
+        Tags
+      </button>
+      {tagsExpanded && tags.length > 0 && (
+        <ul className="project-objects" aria-label="Tags">
+          {tags.map((tag) => (
+            <li key={tag.id}>
+              <button type="button" aria-pressed={tag.id === selectedTagId} disabled={props.disabled}
+                onClick={() => onSelectTag(tag.id)}>
+                <span className="tag-icon" aria-hidden="true" />
+                <span className="project-node-name">{tag.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   )
 }

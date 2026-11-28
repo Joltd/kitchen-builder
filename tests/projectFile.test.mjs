@@ -44,7 +44,32 @@ test('opening rejects invalid JSON, unrelated files and unsupported versions', (
   const saved = JSON.parse(serializeProject(project))
   assert.match(parseProjectFile('{').error, /valid JSON/)
   assert.match(parseProjectFile(JSON.stringify(project)).error, /Kitchen Builder project/)
-  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 3 })).error, /version is unsupported/)
+  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 4 })).error, /version is unsupported/)
+})
+
+test('version 3 preserves shared and unused tags and rejects invalid assignments', () => {
+  const tagged = {
+    ...project,
+    tags: [{ id: 'oak', name: 'Дуб' }, { id: 'panel', name: 'Panel' }, { id: 'unused', name: 'Unused' }],
+    objects: [
+      { ...project.objects[0], tagIds: ['oak', 'panel'] },
+      project.objects[1],
+      { id: 'space', name: 'Room', kind: 'spaceBox', center: [0, 0, 0], dimensions: [2000, 2000, 2000], tagIds: ['oak'] },
+    ],
+  }
+  const contents = serializeProject(tagged)
+  assert.equal(JSON.parse(contents).version, 3)
+  assert.deepEqual(parseProjectFile(contents), { ok: true, project: tagged })
+  const withChange = (change) => {
+    const file = JSON.parse(contents)
+    change(file.project)
+    return parseProjectFile(JSON.stringify(file)).error
+  }
+  assert.match(withChange(({ objects }) => { objects[0].tagIds = 'oak' }), /invalid references to tags/)
+  assert.match(withChange(({ objects }) => { objects[0].tagIds.push('missing') }), /invalid references to tags/)
+  assert.match(withChange(({ objects }) => { objects[0].tagIds.push('oak') }), /invalid references to tags/)
+  assert.match(withChange(({ tags }) => { tags[1].id = 'oak' }), /duplicate tag/)
+  assert.match(withChange(({ tags }) => { tags[1].name = ' ДУБ ' }), /duplicate tag/)
 })
 
 test('opening rejects invalid geometry, duplicate or cyclic tree nodes, and broken constraints', () => {

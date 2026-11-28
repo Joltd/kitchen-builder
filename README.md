@@ -25,6 +25,8 @@ Boxes stop at obstacles and can slide along their faces. Hold **Shift** during a
 
 Use **Add Space Box** to define where furniture can be placed. Space boxes appear as outlines and can be selected under **Spaces** in the project tree. They can touch or overlap, and furniture can cross their interior seams. Hold **Shift** while dragging to move furniture outside Space. The tree marks furniture outside the allowed volume until it returns.
 
+Use **Tags** in **Properties** to create, assign, or remove tags for a box, a Space box, a group, or a multiple selection. The list includes every tag used by the selected boxes, including boxes in nested groups. Assigning a tag adds it to every selected box that needs it. Removing a tag clears it from every selected box that has it. Click a tag under **Tags** in the project tree to replace the selection with all boxes that have that tag. You can also edit the tag's **Name** in **Properties**. Tags stay available for reuse after their last assignment is removed. Copies retain their tags.
+
 Space faces are available as targets for **Move to Plane** and **Resize to Plane**. While picking faces for **Parallel Faces**, hover and click a Space face in the viewport just like a furniture face. Furniture faces have priority where they overlap Space on screen. You can also choose a Space face in Properties. Furniture can slide along the reference and follows edits to its position.
 
 Hold **Ctrl** (**Command** on macOS) when starting an X, Y, or Z drag in **Move** mode to drag a copy of the selected box. The original stays in place. Release the handle to select the copy, or press **Escape** to cancel. **Shift** also works during a copy drag. One **Undo** removes the copy.

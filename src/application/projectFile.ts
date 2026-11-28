@@ -1,14 +1,16 @@
-import { axes } from '../domain/project'
-import type { Axis, Box, Constraint, EdgeReference, FaceReference, Group, Project, ProjectVector, Side } from '../domain/project'
+import { axes, tagNameKey } from '../domain/project'
+import type { Axis, Box, Constraint, EdgeReference, FaceReference, Group, Project, ProjectVector, Side, Tag } from '../domain/project'
 import { indexProjectTree, subtreeIds } from '../domain/projectTree'
 import { buildFaceConstraints } from './parallelFaces'
 
 const format = 'kitchen-builder'
 const legacyVersion = 1
 const spaceVersion = 2
+const tagVersion = 3
 
 export function serializeProject(project: Project) {
-  const version = project.objects.some(({ kind }) => kind === 'spaceBox') ? spaceVersion : legacyVersion
+  const version = project.tags !== undefined || project.objects.some(({ tagIds }) => tagIds !== undefined) ? tagVersion
+    : project.objects.some(({ kind }) => kind === 'spaceBox') ? spaceVersion : legacyVersion
   return JSON.stringify({ format, version, project }, null, 2) + '\n'
 }
 
@@ -53,6 +55,10 @@ function isGroup(value: unknown): value is Group {
   return isNamedNode(value) && value.kind === 'group'
 }
 
+function isTag(value: unknown): value is Tag {
+  return isRecord(value) && isId(value.id) && typeof value.name === 'string' && value.name.trim().length > 0
+}
+
 function isAxis(value: unknown): value is Axis {
   return axes.some((axis) => axis === value)
 }
@@ -90,16 +96,16 @@ export function parseProjectFile(contents: string): OpenProjectResult {
     return { ok: false, error: 'The file does not contain valid JSON.' }
   }
   if (!isRecord(file) || file.format !== format) return { ok: false, error: 'Choose a Kitchen Builder project file.' }
-  if (file.version !== legacyVersion && file.version !== spaceVersion) {
+  if (file.version !== legacyVersion && file.version !== spaceVersion && file.version !== tagVersion) {
     return { ok: false, error: 'This project file version is unsupported.' }
   }
 
   const data = file.project
   if (!isRecord(data) || typeof data.name !== 'string' || !Array.isArray(data.objects) ||
-    !data.objects.every((box): box is Box => isBox(box, file.version === spaceVersion))) {
+    !data.objects.every((box): box is Box => isBox(box, file.version !== legacyVersion))) {
     return { ok: false, error: 'The project contains invalid box data.' }
   }
-  const { name, objects, groups, constraints } = data
+  const { name, objects, groups, constraints, tags } = data
   if (groups !== undefined && (!Array.isArray(groups) || !groups.every(isGroup))) {
     return { ok: false, error: 'The project contains invalid group data.' }
   }
@@ -107,7 +113,23 @@ export function parseProjectFile(contents: string): OpenProjectResult {
     return { ok: false, error: 'The project contains invalid constraint data.' }
   }
 
-  const project: Project = { name, objects, ...(groups && { groups }), ...(constraints && { constraints }) }
+  if (tags !== undefined && (!Array.isArray(tags) || !tags.every(isTag))) {
+    return { ok: false, error: 'The project contains invalid tag data.' }
+  }
+  if (file.version !== tagVersion && (tags !== undefined || objects.some(({ tagIds }) => tagIds !== undefined))) {
+    return { ok: false, error: 'Tags require project file version 3.' }
+  }
+  const tagIds = new Set(tags?.map(({ id }) => id))
+  const tagNames = new Set(tags?.map(({ name }) => tagNameKey(name)))
+  if (tagIds.size !== tagNames.size || tagIds.size !== (tags?.length ?? 0)) {
+    return { ok: false, error: 'The project contains duplicate tag IDs or names.' }
+  }
+  if (objects.some((box) => box.tagIds !== undefined && (!Array.isArray(box.tagIds) ||
+    !box.tagIds.every((id) => tagIds.has(id)) || new Set(box.tagIds).size !== box.tagIds.length))) {
+    return { ok: false, error: 'The project contains invalid references to tags.' }
+  }
+
+  const project: Project = { name, objects, ...(groups && { groups }), ...(constraints && { constraints }), ...(tags && { tags }) }
   const tree = indexProjectTree(project)
   const roots = tree.children.get(undefined)?.map(({ id }) => id) ?? []
   if (subtreeIds(tree, roots).size !== objects.length + (groups?.length ?? 0) ||

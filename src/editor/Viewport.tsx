@@ -226,7 +226,7 @@ export function Viewport({
             <button
               key={option}
               type="button"
-              disabled={!selectedIds.length || dragging || addingConstraint}
+              disabled={!worldFrame || dragging || addingConstraint}
               aria-pressed={!addingConstraint && !directionMode && option === mode}
               onClick={() => {
                 if (directionMode) onCloseDirectionEdit()

@@ -3,6 +3,7 @@ import type { Box, Project, ProjectVector } from '../domain/project'
 interface ProjectRevision {
   project: Project
   selectedIds: readonly string[]
+  selectedTagId?: string | null
 }
 
 interface HistoryEntry {
@@ -22,25 +23,33 @@ function sameVector(first: ProjectVector, second: ProjectVector) {
 }
 
 function sameBox(first: Box, second: Box) {
+  const firstTags = first.tagIds ?? []
+  const secondTags = second.tagIds ?? []
   return first === second || (first.id === second.id && first.name === second.name &&
-    first.parentId === second.parentId &&
+    first.kind === second.kind && first.parentId === second.parentId &&
+    firstTags.length === secondTags.length && firstTags.every((id, index) => id === secondTags[index]) &&
     sameVector(first.center, second.center) && sameVector(first.dimensions, second.dimensions) &&
     sameVector(first.orientation ?? identity, second.orientation ?? identity))
+}
+
+function snapshot({ project, selectedIds, selectedTagId }: ProjectRevision): ProjectRevision {
+  return { project, selectedIds, ...(selectedTagId !== undefined && { selectedTagId }) }
 }
 
 export function recordProjectEdit(history: ProjectHistory, before: ProjectRevision, after: ProjectRevision): ProjectHistory {
   const first = before.project
   const second = after.project
   if (first === second) return history
-  // Commands retain the group and constraint lists unless they change. Geometry can
+  // Commands retain the group, constraint and tag lists unless they change. Geometry can
   // regain the same values through a drag that has produced new box instances.
   const unchanged = first.name === second.name && first.groups === second.groups && first.constraints === second.constraints &&
+    first.tags === second.tags &&
     first.objects.length === second.objects.length && first.objects.every((box, index) => sameBox(box, second.objects[index]))
   if (unchanged) return history
   return {
     past: [...history.past, {
-      before: { project: first, selectedIds: before.selectedIds },
-      after: { project: second, selectedIds: after.selectedIds },
+      before: snapshot(before),
+      after: snapshot(after),
     }],
     future: [],
   }

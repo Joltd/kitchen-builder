@@ -258,14 +258,26 @@ button[aria-expanded="true"] > .tree-chevron {
   color: #694382;
 }
 
-.space-branch {
+.tree-section-toggle {
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #33616a;
   padding: 4px 6px;
   background: transparent;
   border-color: transparent;
+}
+
+.space-branch {
+  color: #33616a;
+}
+
+.tag-icon {
+  flex: 0 0 12px;
+  height: 12px;
+  border: 1px solid #727348;
+  border-radius: 5px 3px 3px 3px;
+  background: radial-gradient(circle at 3px 3px, #727348 1px, #f0eedc 1.5px);
+  transform: rotate(-35deg);
 }
 
 .space-box-icon {
@@ -599,7 +611,7 @@ kbd {
   color: var(--muted);
 }
 
-.object-name input {
+.object-name :is(input, select) {
   width: 100%;
   min-width: 0;
   min-height: 28px;
@@ -612,7 +624,7 @@ kbd {
   font-weight: 650;
 }
 
-.object-name input:focus {
+.object-name :is(input, select):focus {
   outline: 2px solid #bc572b;
   outline-offset: 1px;
 }
@@ -635,6 +647,54 @@ kbd {
 .measurement-section h3 {
   margin-bottom: 8px;
   font-size: 12px;
+}
+
+.box-tags {
+  display: grid;
+  gap: 8px;
+}
+
+.box-tags h3 {
+  margin: 0;
+}
+
+.box-tag-list {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.box-tag-list li {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.box-tag-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tag-coverage {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.add-tag {
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+
+.add-tag .object-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.add-tag button {
+  white-space: nowrap;
 }
 
 .measurement {

@@ -1,4 +1,4 @@
-import { axes, axisVector, boxBounds, fixedDimension, resizeBoxFromFace, rotateBox, selectionFrame, withAxis } from '../domain/project'
+import { axes, axisVector, boxBounds, fixedDimension, hasMixedBoxKinds, resizeBoxFromFace, rotateBox, selectionFrame, withAxis } from '../domain/project'
 import type { Axis, Box, BoxFace, Constraint, EdgeReference, Group, ParallelFaces, Project, ProjectVector, Side } from '../domain/project'
 import { indexProjectTree, subtreeIds } from '../domain/projectTree'
 import { difference, firstGroupContact, resolveGroupMove, translated } from './moveCollisions'
@@ -8,6 +8,8 @@ import type { PlaneCommand } from './planeTarget'
 import { buildFaceConstraints, checkParallelFacePlacement, movementGroups, placeParallelFaces, reconcileEditedBox, resizeLinkedFaces, spaceAnchoredAxes } from './parallelFaces'
 import { resizeGroup } from './groupResize'
 import { groupNodes, pruneEmptyGroups, renameNode, resolveGroupSelection } from './projectGroups'
+import { editTags, importTags, tagsForBoxes } from './projectTags'
+import type { TagCommand } from './projectTags'
 import { firstResizeContact, interpolateResize } from './resizeCollisions'
 import { findSpacePlacement, firstSpaceExit, newlyOutsideSpace, spaceLimitNotice } from './spacePlacement'
 
@@ -15,6 +17,7 @@ export type ProjectCommand =
   | { type: 'addBox'; id: string; name: string }
   | { type: 'addSpaceBox'; id: string; name: string }
   | { type: 'renameNode'; id: string; name: string }
+  | TagCommand
   | { type: 'groupNodes'; id: string; name: string; ids: readonly string[] }
   | { type: 'removeObject'; id: string }
   | { type: 'removeObjects'; ids: readonly string[] }
@@ -42,6 +45,7 @@ export interface ProjectClipboard {
   readonly objects: readonly Box[]
   readonly constraints: readonly Constraint[]
   readonly groups?: readonly Group[]
+  readonly tags?: Project['tags']
 }
 
 const boxPlacementGap = 80
@@ -64,7 +68,8 @@ export function copyBoxes(project: Project, ids: readonly string[]): ProjectClip
   if (!objects.length) return null
   const groups = project.groups?.filter(({ id }) => selected.has(id)).map(detachFromOutside)
   const constraints = (project.constraints ?? []).filter((link) => hasAllBoxes(link, (id) => selected.has(id)))
-  return groups?.length ? { objects, constraints, groups } : { objects, constraints }
+  const tags = tagsForBoxes(project, objects)
+  return { objects, constraints, ...(groups?.length && { groups }), ...(tags?.length && { tags }) }
 }
 
 function idsAreAvailable(ids: readonly string[], originals: readonly { id: string }[], existing: readonly { id: string }[]) {
@@ -100,10 +105,13 @@ function appendCopies(
   if (!constraints.every((link) => hasAllBoxes(link, (id) => remappedIds.has(id)))) {
     return { ok: false, error: 'The clipboard contains a constraint with a missing box.' }
   }
+  const imported = importTags(project.tags, clipboard.tags ?? [], objects)
+  if (!imported) return { ok: false, error: 'The clipboard contains a reference to a missing tag.' }
 
   const copies = objects.map((box, index) => ({
     ...remapParent(box, boxIds[index]),
     center: translated(box.center, delta),
+    ...(box.tagIds && { tagIds: [...new Set(box.tagIds.map((id) => imported.remapped.get(id)!))] }),
   }))
   if (copies.some(({ center }) => !center.every(Number.isFinite))) {
     return { ok: false, error: 'Pasting exceeds the supported coordinate range.' }
@@ -118,7 +126,7 @@ function appendCopies(
     }
     return link.edge ? { ...link, id, edge: remap(link.edge) } : { ...link, id, face: remap(link.face) }
   })
-  const next = { ...project, objects: [...project.objects, ...copies] }
+  const next = { ...project, objects: [...project.objects, ...copies], ...(imported.tags && { tags: imported.tags }) }
   if (groups.length) next.groups = [...existingGroups, ...groups.map((group, index) => remapParent(group, groupIds[index]))]
   return { ok: true, project: links.length ? { ...next, constraints: [...existingLinks, ...links] } : next }
 }
@@ -301,12 +309,17 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
       return groupNodes(project, command.id, command.name, command.ids)
     case 'renameNode':
       return renameNode(project, command.id, command.name)
+    case 'createTag':
+    case 'assignTag':
+    case 'unassignTag':
+    case 'renameTag':
+      return editTags(project, command)
     case 'pasteBoxes': {
       const { clipboard, boxIds, constraintIds, groupIds } = command
       const frame = selectionFrame(clipboard.objects)
       if (!frame) return { ok: true, project }
       const kind = clipboard.objects[0].kind
-      if (clipboard.objects.some((box) => box.kind !== kind)) {
+      if (hasMixedBoxKinds(clipboard.objects)) {
         return { ok: false, error: 'Paste furniture and Space boxes separately.' }
       }
       const peers = project.objects.filter((box) => box.kind === kind)
