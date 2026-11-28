@@ -94,7 +94,7 @@ export function BoxEdgePicker({ boxes, boxMeshes, selected, onPick }: {
 }) {
   const { camera, gl } = useThree()
   const [hover, setHover] = useState<EdgeReference>()
-  const edges = useMemo(() => boxes.flatMap((box) => boxEdges.map((local) => {
+  const edges = useMemo(() => boxes.filter(({ kind }) => kind === 'box').flatMap((box) => boxEdges.map((local) => {
     const edge = { ...local, boxId: box.id }
     return { edge, points: sceneEdge(box, edge) }
   })), [boxes])

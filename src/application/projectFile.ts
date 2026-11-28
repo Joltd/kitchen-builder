@@ -4,9 +4,11 @@ import { indexProjectTree, subtreeIds } from '../domain/projectTree'
 import { buildFaceConstraints } from './parallelFaces'
 
 const format = 'kitchen-builder'
-const version = 1
+const legacyVersion = 1
+const spaceVersion = 2
 
 export function serializeProject(project: Project) {
+  const version = project.objects.some(({ kind }) => kind === 'spaceBox') ? spaceVersion : legacyVersion
   return JSON.stringify({ format, version, project }, null, 2) + '\n'
 }
 
@@ -41,8 +43,9 @@ function isNamedNode(value: unknown): value is Record<string, unknown> & Pick<Bo
     (value.parentId === undefined || isId(value.parentId))
 }
 
-function isBox(value: unknown): value is Box {
-  return isNamedNode(value) && value.kind === 'box' && isVector(value.center) &&
+function isBox(value: unknown, allowSpace: boolean): value is Box {
+  return isNamedNode(value) && (value.kind === 'box' ||
+    (allowSpace && value.kind === 'spaceBox' && value.parentId === undefined)) && isVector(value.center) &&
     isVector(value.dimensions) && value.dimensions.every((size) => size > 0) && isOrientation(value.orientation)
 }
 
@@ -87,10 +90,13 @@ export function parseProjectFile(contents: string): OpenProjectResult {
     return { ok: false, error: 'The file does not contain valid JSON.' }
   }
   if (!isRecord(file) || file.format !== format) return { ok: false, error: 'Choose a Kitchen Builder project file.' }
-  if (file.version !== version) return { ok: false, error: 'This project file version is unsupported.' }
+  if (file.version !== legacyVersion && file.version !== spaceVersion) {
+    return { ok: false, error: 'This project file version is unsupported.' }
+  }
 
   const data = file.project
-  if (!isRecord(data) || typeof data.name !== 'string' || !Array.isArray(data.objects) || !data.objects.every(isBox)) {
+  if (!isRecord(data) || typeof data.name !== 'string' || !Array.isArray(data.objects) ||
+    !data.objects.every((box): box is Box => isBox(box, file.version === spaceVersion))) {
     return { ok: false, error: 'The project contains invalid box data.' }
   }
   const { name, objects, groups, constraints } = data
@@ -118,7 +124,7 @@ export function parseProjectFile(contents: string): OpenProjectResult {
     const { boxId, axis } = constraint.edge ?? constraint.face
     const box = tree.byId.get(boxId)
     const locked = lockedAxes.get(boxId) ?? new Set<Axis>()
-    if (box?.kind !== 'box' || locked.has(axis) || box.dimensions[axis] !== constraint.size) {
+    if (!box || box.kind === 'group' || locked.has(axis) || box.dimensions[axis] !== constraint.size) {
       return { ok: false, error: 'The project contains an invalid Fixed Dimension constraint.' }
     }
     locked.add(axis)

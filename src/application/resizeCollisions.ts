@@ -30,7 +30,9 @@ export function firstResizeContact(before: readonly Box[], after: readonly Box[]
   let time = 1
   const blockerIds = new Set<string>()
   for (let first = 0; first < before.length; first += 1) {
+    if (before[first].kind === 'spaceBox') continue
     for (let second = first + 1; second < before.length; second += 1) {
+      if (before[second].kind === 'spaceBox') continue
       if (before[first] === after[first] && before[second] === after[second]) continue
       const depth = initialDepth(start[first], start[second])
       let entry = 0

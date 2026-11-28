@@ -182,11 +182,17 @@ h1, h2, h3, p, ul, dl, dd {
   padding: 0 0 0 5px;
 }
 
+.project-node-row {
+  display: flex;
+  align-items: center;
+}
+
 .project-objects button {
   display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
+  min-width: 0;
   min-height: 36px;
   padding: 5px 8px;
   border: 1px solid transparent;
@@ -194,6 +200,24 @@ h1, h2, h3, p, ul, dl, dd {
   background: transparent;
   font-size: 13px;
   text-align: left;
+}
+
+.project-objects .tree-toggle {
+  flex: 0 0 24px;
+  justify-content: center;
+  padding: 0;
+}
+
+.tree-chevron {
+  flex: 0 0 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+button[aria-expanded="true"] > .tree-chevron {
+  transform: translateY(-2px) rotate(45deg);
 }
 
 .project-node-name {
@@ -226,6 +250,29 @@ h1, h2, h3, p, ul, dl, dd {
   border-color: #c6847f;
   background: #f9e1dd;
   color: #8d2928;
+}
+
+.project-objects button[data-outside="true"] {
+  border-color: #a47dbd;
+  background: #f0e6f7;
+  color: #694382;
+}
+
+.space-branch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #33616a;
+  padding: 4px 6px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.space-box-icon {
+  flex: 0 0 13px;
+  height: 13px;
+  border: 1px dashed #41808a;
+  border-radius: 2px;
 }
 
 .collision-label {
@@ -644,8 +691,9 @@ kbd {
   background: #eeece4;
 }
 
-.constraint-form select {
+.constraint-form select, #plane-ruler select {
   max-width: 100%;
+  min-width: 0;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -731,8 +779,15 @@ kbd {
 }
 
 .distance-tool .measurement,
-.distance-tool > p {
+.distance-tool > p,
+#plane-ruler output {
   margin-top: 8px;
+}
+
+#plane-ruler output {
+  display: block;
+  color: inherit;
+  font-weight: 650;
 }
 
 .distance-tool .object-actions {

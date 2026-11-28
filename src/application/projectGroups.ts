@@ -1,5 +1,19 @@
-import type { Group, Project } from '../domain/project'
-import { ancestors, indexProjectTree } from '../domain/projectTree'
+import type { Box, Group, Project } from '../domain/project'
+import { ancestors, indexProjectTree, subtreeIds } from '../domain/projectTree'
+
+export function resolveGroupSelection(project: Project, ids: readonly string[]): { boxes: Box[] } | { error: string } {
+  const tree = indexProjectTree(project)
+  const selected = subtreeIds(tree, ids)
+  const boxes = project.objects.filter(({ id }) => selected.has(id))
+  const hasGroup = ids.some((id) => tree.byId.get(id)?.kind === 'group')
+  if (!ids.every((id) => tree.byId.has(id)) || boxes.length < (hasGroup ? 1 : 2)) {
+    return { error: 'Select a group or at least two existing boxes.' }
+  }
+  if (boxes.some(({ kind }) => kind !== boxes[0].kind)) {
+    return { error: 'Edit furniture and Space boxes separately.' }
+  }
+  return { boxes }
+}
 
 export function pruneEmptyGroups(project: Project): Project {
   if (!project.groups?.length) return project
@@ -13,6 +27,9 @@ export function groupNodes(project: Project, id: string, name: string, ids: read
   const tree = indexProjectTree(project)
   if (tree.byId.has(id)) return { ok: false, error: 'An object or group already has this ID.' } as const
   if (!ids.every((id) => tree.byId.has(id))) return { ok: false, error: 'This object or group no longer exists.' } as const
+  if (ids.some((id) => tree.byId.get(id)?.kind === 'spaceBox')) {
+    return { ok: false, error: 'Space boxes belong to the Spaces branch.' } as const
+  }
   name = name.trim()
   if (!name) return { ok: false, error: 'Enter a name.' } as const
 
@@ -39,7 +56,7 @@ export function renameNode(project: Project, id: string, name: string) {
   if (!name) return { ok: false, error: 'Enter a name.' } as const
   if (node.name === name) return { ok: true, project } as const
 
-  const next = node.kind === 'box'
+  const next = node.kind !== 'group'
     ? { ...project, objects: project.objects.map((box) => box === node ? { ...box, name } : box) }
     : { ...project, groups: project.groups!.map((group) => group === node ? { ...group, name } : group) }
   return { ok: true, project: next } as const

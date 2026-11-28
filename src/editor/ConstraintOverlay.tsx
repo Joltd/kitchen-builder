@@ -28,13 +28,14 @@ export function FaceHighlight({ box, face, role, hover, depthTest = true }: {
   const halfWidth = box.dimensions[u] / (2 * millimetersPerMeter)
   const halfHeight = box.dimensions[v] / (2 * millimetersPerMeter)
   const color = colors[role]
+  const space = box.kind === 'spaceBox'
   return (
     <group position={position} quaternion={quaternion}>
       <mesh renderOrder={depthTest ? 0 : 3}>
         <planeGeometry args={[halfWidth * 2, halfHeight * 2]} />
         <meshBasicMaterial
           color={color} transparent opacity={hover ? 0.19 : 0.46}
-          side={depthTest ? FrontSide : DoubleSide} depthTest={depthTest} depthWrite={false}
+          side={depthTest && !space ? FrontSide : DoubleSide} depthTest={depthTest} depthWrite={false}
         />
       </mesh>
       <Line points={[
@@ -75,19 +76,20 @@ function OffsetMarker({ box, face, signedOffset }: { box: Box; face: BoxFace; si
   )
 }
 
-export function ConstraintOverlay({ boxes, highlights, hover, signedOffset }: {
+export function ConstraintOverlay({ boxes, highlights, hover, signedOffset, depthTest }: {
   boxes: readonly Box[]
   highlights?: FaceHighlights
   hover: { face: FaceReference; role: FaceRole } | null
   signedOffset?: number
+  depthTest?: boolean
 }) {
   const moving = boxes.find(({ id }) => id === highlights?.moving?.boxId)
   const reference = boxes.find(({ id }) => id === highlights?.reference?.boxId)
   const hovered = boxes.find(({ id }) => id === hover?.face.boxId)
   return (
     <>
-      {moving && highlights?.moving && <FaceHighlight box={moving} face={highlights.moving} role="moving" hover={false} />}
-      {reference && highlights?.reference && <FaceHighlight box={reference} face={highlights.reference} role="reference" hover={false} />}
+      {moving && highlights?.moving && <FaceHighlight box={moving} face={highlights.moving} role="moving" hover={false} depthTest={depthTest} />}
+      {reference && highlights?.reference && <FaceHighlight box={reference} face={highlights.reference} role="reference" hover={false} depthTest={depthTest} />}
       {hovered && hover && <FaceHighlight box={hovered} face={hover.face} role={hover.role} hover />}
       {reference && highlights?.reference && signedOffset !== undefined &&
         <OffsetMarker box={reference} face={highlights.reference} signedOffset={signedOffset} />}

@@ -61,6 +61,9 @@ function measureFaceRelations(project: Project):
     if (!movingBox || !referenceBox || movingBox === referenceBox) {
       return { error: 'Select faces from two different boxes.' } as const
     }
+    if (movingBox.kind === 'spaceBox' && referenceBox.kind === 'box') {
+      return { error: 'A Space box can use another Space box as its reference.' } as const
+    }
     if (!Number.isFinite(offset) || offset < 0) {
       return { error: 'Enter a finite offset of 0 mm or greater.' } as const
     }
@@ -143,6 +146,23 @@ export function movementGroups(boxIds: readonly string[], byAxis: readonly AxisL
       for (const { to } of neighbors.get(id) ?? []) group.add(to)
     }
     return group
+  })
+}
+
+export function spaceAnchoredAxes(
+  ids: readonly string[], groups: readonly ReadonlySet<string>[], byAxis: readonly AxisLinks[], boxes: readonly Box[],
+) {
+  const spaceIds = new Set(boxes.filter(({ kind }) => kind === 'spaceBox').map(({ id }) => id))
+  if (!spaceIds.size) return []
+  const selectedSpaces = ids.filter((id) => spaceIds.has(id))
+  return axes.filter((axis) => {
+    const movableSpaces = new Set(selectedSpaces)
+    for (const id of movableSpaces) {
+      for (const { to } of byAxis[axis].neighbors.get(id) ?? []) {
+        if (spaceIds.has(to)) movableSpaces.add(to)
+      }
+    }
+    return [...groups[axis]].some((id) => spaceIds.has(id) && !movableSpaces.has(id))
   })
 }
 

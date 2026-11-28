@@ -17,6 +17,8 @@ Kitchen Builder — браузерный 3D-редактор для проект
 5. [Групповое изменение размеров и фиксация габарита](docs/tasks/05-group-resize-and-fixed-dimension.md)
 6. [Перемещение до плоскости](docs/tasks/06-move-to-plane.md)
 7. [Буфер обмена и история действий](docs/tasks/07-clipboard-and-history.md)
+8. [Сохранение и открытие проекта](docs/tasks/08-project-files.md)
+9. [Допустимый объём Space](docs/tasks/09-spaces.md)
 
 ## Порядок работы
 

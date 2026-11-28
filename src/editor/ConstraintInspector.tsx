@@ -1,5 +1,5 @@
 import type { ProjectCommand } from '../application/projectCommands'
-import { axes } from '../domain/project'
+import { axes, facePlane } from '../domain/project'
 import type { Axis, Box, Constraint, EdgeReference, FaceReference, FixedDimension, ParallelFaces, Side } from '../domain/project'
 
 interface ParallelDraft {
@@ -33,7 +33,7 @@ export function constraintCommand(draft: ConstraintDraft | null): ProjectCommand
 }
 
 function faceLabel(face: FaceReference | undefined, boxes: readonly Box[]) {
-  if (!face) return 'Select a face in the viewport'
+  if (!face) return 'No face selected'
   return `${boxes.find(({ id }) => id === face.boxId)?.name ?? face.boxId} · ${'XYZ'[face.axis]}${face.side === 1 ? '+' : '−'}`
 }
 
@@ -81,7 +81,7 @@ function FixedDimensionDetails({ dimension, size, boxes }: {
 }
 
 export function ConstraintForm({
-  draft, boxes, previousBoxes, existingLock, error, canApply, onKind, onOffset, onFlip, onApply, onCancel,
+  draft, boxes, previousBoxes, existingLock, error, canApply, onKind, onPickFace, onOffset, onFlip, onApply, onCancel,
 }: {
   draft: ConstraintDraft
   boxes: readonly Box[]
@@ -90,12 +90,19 @@ export function ConstraintForm({
   error?: string
   canApply: boolean
   onKind: (kind: Constraint['kind']) => void
+  onPickFace: (face: FaceReference) => void
   onOffset: (offset: string) => void
   onFlip: () => void
   onApply: () => void
   onCancel: () => void
 }) {
   const parallel = draft.kind === 'parallelFaces' ? draft : undefined
+  const movingBox = parallel?.moving && boxes.find(({ id }) => id === parallel.moving?.boxId)
+  const movingAxis = movingBox && parallel?.moving ? facePlane(movingBox, parallel.moving).axis : undefined
+  const spaceFaces = parallel && !parallel.editing ? boxes.flatMap((box) =>
+    box.kind === 'spaceBox' && box.id !== movingBox?.id ? axes.flatMap((axis) =>
+      ([-1, 1] as const).map((side) => ({ boxId: box.id, axis, side }))
+        .filter((face) => movingAxis === undefined || facePlane(box, face).axis === movingAxis)) : []) : []
   const edge = draft.kind === 'fixedDimension' ? draft.edge : undefined
   const box = edge && boxes.find(({ id }) => id === edge.boxId)
   const resized = parallel && canApply ? boxes.flatMap((box, index) => {
@@ -128,6 +135,17 @@ export function ConstraintForm({
       {parallel && (
         <>
           <ConstraintFaces moving={parallel.moving} reference={parallel.reference} boxes={boxes} />
+          {spaceFaces.length > 0 && (
+            <label className="measurement">
+              <span>{parallel.moving ? 'Space reference face' : 'Space moving face'}</span>
+              <select value="" onChange={(event) => onPickFace(spaceFaces[Number(event.target.value)])}>
+                <option value="" disabled>Choose a Space face</option>
+                {spaceFaces.map((face, index) => (
+                  <option key={index} value={index}>{faceLabel(face, boxes)}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="measurement">
             <span>Offset (mm)</span>
             <span className="measurement-input">

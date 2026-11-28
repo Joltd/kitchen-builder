@@ -1,18 +1,17 @@
 import { Line } from '@react-three/drei'
 import type { PlaneTarget } from '../application/planeTarget'
 import { axes, axisVector, boxBounds, facePlane, withAxis } from '../domain/project'
-import type { Box } from '../domain/project'
+import type { Box, selectionFrame } from '../domain/project'
 import { FaceHighlight } from './ConstraintOverlay'
 import { toScenePosition } from './sceneCoordinates'
 
-export function PlaneOverlay({ box, source, target }: {
-  box: Box
+export function PlaneOverlay({ bounds, source, target }: {
+  bounds: Pick<NonNullable<ReturnType<typeof selectionFrame>>, 'min' | 'max'>
   source: Box
   target: PlaneTarget
 }) {
   const { axis } = facePlane(source, target.face)
   const [u, v] = axes.filter((candidate) => candidate !== axis)
-  const bounds = boxBounds(box)
   const sourceBounds = boxBounds(source)
   const padding = 60
   const minU = Math.min(bounds.min[u], sourceBounds.min[u]) - padding

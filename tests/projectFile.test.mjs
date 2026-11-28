@@ -44,7 +44,7 @@ test('opening rejects invalid JSON, unrelated files and unsupported versions', (
   const saved = JSON.parse(serializeProject(project))
   assert.match(parseProjectFile('{').error, /valid JSON/)
   assert.match(parseProjectFile(JSON.stringify(project)).error, /Kitchen Builder project/)
-  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 2 })).error, /version is unsupported/)
+  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 3 })).error, /version is unsupported/)
 })
 
 test('opening rejects invalid geometry, duplicate or cyclic tree nodes, and broken constraints', () => {

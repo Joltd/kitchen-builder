@@ -4,6 +4,7 @@ import { buildFaceConstraints } from './parallelFaces'
 import { contactTolerance, firstResizeContact, interpolateResize, resizeSeparation } from './resizeCollisions'
 import { commonScale, distances, fixedDifference, projectDisplacements } from './resizeProjection'
 import type { DifferenceBound } from './resizeProjection'
+import { firstSpaceExit, spaceLimitNotice } from './spacePlacement'
 
 interface ResizeGroup {
   ids: readonly string[]
@@ -59,8 +60,10 @@ export function resizeGroup(project: Project, { ids, face: { axis, side }, size 
   }
 
   for (const [first, box] of project.objects.entries()) {
+    if (box.kind === 'spaceBox') continue
     for (let second = first + 1; second < bounds.length; second += 1) {
       const other = project.objects[second]
+      if (other.kind === 'spaceBox') continue
       const firstFaces = byId.get(box.id)
       const secondFaces = byId.get(other.id)
       if (!firstFaces && !secondFaces) continue
@@ -147,7 +150,9 @@ export function resizeGroup(project: Project, { ids, face: { axis, side }, size 
     return { ok: false, error: 'The resize exceeds the supported coordinate range.' } as const
   }
   const hit = firstResizeContact(project.objects, proposed)
-  const objects = interpolateResize(project.objects, proposed, hit.time)
+  const spaceTime = selected.some(({ kind }) => kind === 'spaceBox') ? 1 : firstSpaceExit(project.objects, proposed)
+  const objects = interpolateResize(project.objects, proposed, Math.min(hit.time, spaceTime))
+  if (spaceTime < hit.time) return { ok: true, project: { ...project, objects }, notice: spaceLimitNotice } as const
   const limited = difference > contactTolerance || hit.time < 1
   const blockerIds = new Set(hit.blockerIds)
   if (limited) {

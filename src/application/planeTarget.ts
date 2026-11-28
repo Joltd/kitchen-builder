@@ -1,6 +1,7 @@
-import { axes, boxBounds, facePlane, fixedDimension, localAxis } from '../domain/project'
+import { axes, boxBounds, fixedDimension, localAxis, selectionFrame } from '../domain/project'
 import type { Box, BoxFace, FaceReference, Project } from '../domain/project'
 import { buildFaceConstraints, movementGroups, resizeFollowers } from './parallelFaces'
+import { resolveGroupSelection } from './projectGroups'
 
 export interface PlaneTarget {
   face: FaceReference
@@ -10,10 +11,16 @@ export interface PlaneTarget {
 
 export type PlaneEdit = 'moveToPlane' | 'resizeToPlane'
 
-export interface PlaneCommand {
+export type PlaneCommand = {
   type: PlaneEdit
-  id: string
   direction: BoxFace
+} & ({ id: string } | { ids: readonly string[] })
+
+interface PlanePlan {
+  target: PlaneTarget
+  frame: NonNullable<ReturnType<typeof selectionFrame>>
+  single: { box: Box; face: BoxFace } | undefined
+  ids: readonly string[]
 }
 
 function localFace(box: Box, { axis, side }: BoxFace): BoxFace {
@@ -21,23 +28,30 @@ function localFace(box: Box, { axis, side }: BoxFace): BoxFace {
   return { axis: local, side: localAxis(box, local)[axis] === side ? 1 : -1 }
 }
 
-export function findPlaneTarget(project: Project, { type, id, direction }: PlaneCommand):
-  { target: PlaneTarget; box: Box; face: BoxFace } | { error: string } {
-  const box = project.objects.find((object) => object.id === id)
-  if (!box) return { error: 'This object no longer exists.' }
+export function findPlaneTarget(project: Project, command: PlaneCommand): PlanePlan | { error: string } {
+  const { type, direction } = command
+  const ids = 'id' in command ? [command.id] : command.ids
+  const box = ids.length === 1 ? project.objects.find(({ id }) => id === ids[0]) : undefined
+  if ('id' in command && !box && !project.groups?.some(({ id }) => id === command.id)) {
+    return { error: 'This object no longer exists.' }
+  }
+  const selected = box ? { boxes: [box] } : resolveGroupSelection(project, ids)
+  if ('error' in selected) return selected
+  const frame = selectionFrame(selected.boxes)!
 
   const { axis, side } = direction
-  const face = localFace(box, direction)
-  if (type === 'resizeToPlane') {
+  const single = box && { box, face: localFace(box, direction) }
+  if (type === 'resizeToPlane' && single) {
+    const { box, face } = single
     const lock = fixedDimension(project, box.id, face.axis)
     if (lock) return { error: `Local ${'XYZ'[face.axis]} is fixed at ${lock.size} mm.` }
   }
   const graph = buildFaceConstraints(project)
   if ('error' in graph) return graph
-  const movingIds = type === 'resizeToPlane'
-    ? resizeFollowers(id, graph.relations, axis, face)
-    : movementGroups([id], graph.byAxis)[axis]
-  const leading = facePlane(box, face).coordinate
+  const boxIds = selected.boxes.map(({ id }) => id)
+  const movingIds = type === 'moveToPlane' ? movementGroups(boxIds, graph.byAxis)[axis]
+    : single ? resizeFollowers(single.box.id, graph.relations, axis, single.face) : new Set(boxIds)
+  const leading = (side === 1 ? frame.max : frame.min)[axis]
   let closest: PlaneTarget | undefined
 
   for (const source of project.objects) {
@@ -57,5 +71,5 @@ export function findPlaneTarget(project: Project, { type, id, direction }: Plane
     }
   }
 
-  return closest ? { target: closest, box, face } : { error: 'No plane ahead' }
+  return closest ? { target: closest, frame, single, ids } : { error: 'No plane ahead' }
 }

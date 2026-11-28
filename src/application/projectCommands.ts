@@ -1,17 +1,19 @@
 import { axes, axisVector, boxBounds, fixedDimension, resizeBoxFromFace, rotateBox, selectionFrame, withAxis } from '../domain/project'
 import type { Axis, Box, BoxFace, Constraint, EdgeReference, Group, ParallelFaces, Project, ProjectVector, Side } from '../domain/project'
 import { indexProjectTree, subtreeIds } from '../domain/projectTree'
-import { difference, firstGroupContact, resolveGroupMove } from './moveCollisions'
+import { difference, firstGroupContact, resolveGroupMove, translated } from './moveCollisions'
 import type { CollisionQueries } from './moveCollisions'
 import { findPlaneTarget } from './planeTarget'
 import type { PlaneCommand } from './planeTarget'
-import { buildFaceConstraints, checkParallelFacePlacement, movementGroups, placeParallelFaces, reconcileEditedBox, resizeLinkedFaces } from './parallelFaces'
+import { buildFaceConstraints, checkParallelFacePlacement, movementGroups, placeParallelFaces, reconcileEditedBox, resizeLinkedFaces, spaceAnchoredAxes } from './parallelFaces'
 import { resizeGroup } from './groupResize'
-import { groupNodes, pruneEmptyGroups, renameNode } from './projectGroups'
+import { groupNodes, pruneEmptyGroups, renameNode, resolveGroupSelection } from './projectGroups'
 import { firstResizeContact, interpolateResize } from './resizeCollisions'
+import { findSpacePlacement, firstSpaceExit, newlyOutsideSpace, spaceLimitNotice } from './spacePlacement'
 
 export type ProjectCommand =
   | { type: 'addBox'; id: string; name: string }
+  | { type: 'addSpaceBox'; id: string; name: string }
   | { type: 'renameNode'; id: string; name: string }
   | { type: 'groupNodes'; id: string; name: string; ids: readonly string[] }
   | { type: 'removeObject'; id: string }
@@ -73,7 +75,7 @@ function idsAreAvailable(ids: readonly string[], originals: readonly { id: strin
 
 function appendCopies(
   project: Project, clipboard: ProjectClipboard, boxIds: readonly string[], constraintIds: readonly string[],
-  deltaX = 0, groupIds: readonly string[] = [],
+  delta: ProjectVector = [0, 0, 0], groupIds: readonly string[] = [],
 ): CommandResult {
   const { objects, constraints, groups = [] } = clipboard
   const existingGroups = project.groups ?? []
@@ -86,7 +88,8 @@ function appendCopies(
 
   const tree = indexProjectTree(clipboard)
   const roots = tree.children.get(undefined)?.map(({ id }) => id) ?? []
-  if (subtreeIds(tree, roots).size !== objects.length + groups.length ||
+  if (objects.some(({ kind, parentId }) => kind === 'spaceBox' && parentId !== undefined) ||
+    subtreeIds(tree, roots).size !== objects.length + groups.length ||
     [...tree.children.keys()].some((id) => id !== undefined && tree.byId.get(id)?.kind !== 'group')) {
     return { ok: false, error: 'The clipboard contains an invalid group hierarchy.' }
   }
@@ -100,9 +103,9 @@ function appendCopies(
 
   const copies = objects.map((box, index) => ({
     ...remapParent(box, boxIds[index]),
-    center: deltaX === 0 ? box.center : withAxis(box.center, 0, box.center[0] + deltaX),
+    center: translated(box.center, delta),
   }))
-  if (copies.some(({ center }) => !Number.isFinite(center[0]))) {
+  if (copies.some(({ center }) => !center.every(Number.isFinite))) {
     return { ok: false, error: 'Pasting exceeds the supported coordinate range.' }
   }
 
@@ -136,19 +139,35 @@ function duplicateBox(
   return copy.center.every((value, axis) => value === source.center[axis]) ? { ...moved, project } : moved
 }
 
-function addBox(project: Project, command: Extract<ProjectCommand, { type: 'addBox' }>): CommandResult {
+function addBox(project: Project, command: Extract<ProjectCommand, { type: 'addBox' | 'addSpaceBox' }>): CommandResult {
   if (indexProjectTree(project).byId.has(command.id)) {
     return { ok: false, error: 'An object or group already has this ID.' }
   }
 
-  const dimensions: ProjectVector = [600, 560, 720]
-  const rightEdge = Math.max(0, rightmostX(project.objects))
-  const box: Box = {
-    kind: 'box',
-    id: command.id,
-    name: command.name,
-    center: [rightEdge + boxPlacementGap + dimensions[0] / 2, dimensions[1] / 2, dimensions[2] / 2],
-    dimensions,
+  const { id, name } = command
+  const furniture = project.objects.filter(({ kind }) => kind === 'box')
+  let box: Box
+  if (command.type === 'addSpaceBox') {
+    const last = project.objects.filter(({ kind }) => kind === 'spaceBox').at(-1)
+    const frame = last ? undefined : selectionFrame(furniture)
+    const min = axes.map((axis) => Math.min(0, (frame?.min[axis] ?? 0) - (frame ? boxPlacementGap : 0)))
+    const defaults = [3000, 2500, 2400] as const
+    const dimensions = axes.map((axis) => Math.max(defaults[axis], (frame?.max[axis] ?? 0) + boxPlacementGap - min[axis])) as unknown as ProjectVector
+    const center: ProjectVector = last
+      ? withAxis(last.center, 0, boxBounds(last).max[0] + dimensions[0] / 4)
+      : [min[0] + dimensions[0] / 2, min[1] + dimensions[1] / 2, min[2] + dimensions[2] / 2]
+    box = { kind: 'spaceBox', id, name, center, dimensions }
+  } else {
+    const dimensions: ProjectVector = [600, 560, 720]
+    const rightEdge = Math.max(0, rightmostX(furniture))
+    box = { kind: 'box', id, name, center: [0, dimensions[1] / 2, dimensions[2] / 2], dimensions }
+    const delta = findSpacePlacement([box], project.objects, [rightEdge + boxPlacementGap + dimensions[0] / 2, 0, 0])
+    if (!delta) return { ok: false, error: 'There is no room for this box inside Space.' }
+    box = { ...box, center: translated(box.center, delta) }
+  }
+  const bounds = boxBounds(box)
+  if (![...bounds.min, ...bounds.max].every(Number.isFinite)) {
+    return { ok: false, error: 'The new box exceeds the supported coordinate range.' }
   }
   return { ok: true, project: { ...project, objects: [...project.objects, box] } }
 }
@@ -158,20 +177,24 @@ function applyExactPlacement(
   geometry: readonly Box[],
   project: Project,
   collisions: CollisionQueries,
+  editingSpace: boolean,
 ): CommandResult {
   const deltas = project.objects.map((box, index) => difference(box.center, geometry[index].center))
   if (project.objects.some((box) => !box.center.every(Number.isFinite)) ||
     deltas.some((delta) => !delta.every(Number.isFinite))) {
     return { ok: false, error: 'The linked movement exceeds the supported coordinate range.' }
   }
+  if (!editingSpace && (newlyOutsideSpace(before, project.objects) || firstSpaceExit(geometry, project.objects) < 1)) {
+    return { ok: false, error: spaceLimitNotice }
+  }
   const hit = firstGroupContact(geometry, deltas, collisions)
   let blockedBy = hit === null ? undefined : geometry[hit.obstacle]
   // A geometry edit can change the overlap at the sweep's starting pose. Compare its
   // ending overlap with the original project for pairs involved in inferred movement.
   for (let edited = 0; !blockedBy && edited < geometry.length; edited += 1) {
-    if (before[edited] === geometry[edited]) continue
+    if (before[edited] === geometry[edited] || geometry[edited].kind === 'spaceBox') continue
     for (let moving = 0; moving < geometry.length; moving += 1) {
-      if (moving === edited || deltas[moving].every((amount) => amount === 0)) continue
+      if (moving === edited || geometry[moving].kind === 'spaceBox' || deltas[moving].every((amount) => amount === 0)) continue
       const depth = collisions.penetrationDepth(project.objects[edited], project.objects[moving])
       if (depth > collisions.penetrationDepth(before[edited], before[moving]) + 1e-8) {
         blockedBy = geometry[edited]
@@ -198,6 +221,10 @@ function placeConstraint(
   if ('error' in resolved) return { ok: false, error: resolved.error }
   const { objects } = resolved
   const hit = firstResizeContact(project.objects, objects)
+  const editingSpace = objects.some((box, index) => box.kind === 'spaceBox' && box !== project.objects[index])
+  if (!editingSpace && firstSpaceExit(project.objects, objects) < hit.time) {
+    return { ok: false, error: spaceLimitNotice }
+  }
   if (hit.time < 1) {
     const blocker = project.objects.find(({ id }) => id === hit.blockerIds[0])!
     return { ok: false, error: `Collision with ${blocker.name} blocks the linked geometry.`, blockerIds: hit.blockerIds }
@@ -219,10 +246,19 @@ function moveBoxes(
   const graph = buildFaceConstraints(project)
   if ('error' in graph) return { ok: false, error: graph.error }
   const groups = movementGroups(ids, graph.byAxis)
-  const result = resolveGroupMove(project.objects, groups, { delta, target }, collisions, force)
+  const editingSpace = project.objects.some(({ id, kind }) => kind === 'spaceBox' && ids.includes(id))
+  const anchored = spaceAnchoredAxes(ids, groups, graph.byAxis, project.objects).filter((axis) => delta[axis] !== 0)
+  const targetId = target?.id
+  const source = targetId && project.objects.find(({ id }) => id === targetId)
+  for (const axis of anchored) {
+    delta = withAxis(delta, axis, 0)
+    if (target && source) target = { ...target, center: withAxis(target.center, axis, source.center[axis]) }
+  }
+  const result = resolveGroupMove(project.objects, groups, { delta, target }, collisions, force, editingSpace)
   if (!result) return { ok: false, error: 'The linked movement exceeds the supported coordinate range.' }
   const next = result.objects === project.objects ? project : { ...project, objects: result.objects }
-  return { ok: true, project: next, blockerIds: result.blockerIds }
+  return { ok: true, project: next, blockerIds: result.blockerIds, notice: result.spaceBlocked ? spaceLimitNotice
+    : anchored.length ? 'Parallel Faces holds this axis at a Space face.' : undefined }
 }
 
 function rotateGroup(
@@ -235,14 +271,17 @@ function rotateGroup(
     return { ok: false, error: 'This rotation exceeds the supported coordinate range.' }
   }
   const next = { ...project, objects }
+  if (!objects.some(({ id, kind }) => selected.has(id) && kind === 'spaceBox') &&
+    newlyOutsideSpace(project.objects, objects)) return { ok: false, error: spaceLimitNotice }
   const error = checkParallelFacePlacement(next)
   if (error) return { ok: false, error }
 
   const stationary = project.objects.flatMap((box, index) => selected.has(box.id) ? [] : [index])
   for (const [index, box] of objects.entries()) {
-    if (!selected.has(box.id)) continue
+    if (!selected.has(box.id) || box.kind === 'spaceBox') continue
     for (const obstacleIndex of stationary) {
       const obstacle = objects[obstacleIndex]
+      if (obstacle.kind === 'spaceBox') continue
       const priorDepth = collisions.penetrationDepth(project.objects[index], obstacle)
       if (collisions.penetrationDepth(box, obstacle) > priorDepth + 1e-8) {
         return { ok: false, error: `Collision with ${obstacle.name} blocks the rotation.`, blockerIds: [obstacle.id] }
@@ -256,6 +295,7 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
   const constraints = project.constraints ?? []
   switch (command.type) {
     case 'addBox':
+    case 'addSpaceBox':
       return addBox(project, command)
     case 'groupNodes':
       return groupNodes(project, command.id, command.name, command.ids)
@@ -265,8 +305,15 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
       const { clipboard, boxIds, constraintIds, groupIds } = command
       const frame = selectionFrame(clipboard.objects)
       if (!frame) return { ok: true, project }
-      const deltaX = project.objects.length ? rightmostX(project.objects) + boxPlacementGap - frame.min[0] : 0
-      return appendCopies(project, clipboard, boxIds, constraintIds, deltaX, groupIds)
+      const kind = clipboard.objects[0].kind
+      if (clipboard.objects.some((box) => box.kind !== kind)) {
+        return { ok: false, error: 'Paste furniture and Space boxes separately.' }
+      }
+      const peers = project.objects.filter((box) => box.kind === kind)
+      const preferred: ProjectVector = [peers.length ? rightmostX(peers) + boxPlacementGap - frame.min[0] : 0, 0, 0]
+      const delta = kind === 'spaceBox' ? preferred : findSpacePlacement(clipboard.objects, project.objects, preferred)
+      if (!delta) return { ok: false, error: 'There is no room for this selection inside Space.' }
+      return appendCopies(project, clipboard, boxIds, constraintIds, delta, groupIds)
     }
     case 'duplicateBox':
       return duplicateBox(project, command, collisions)
@@ -329,33 +376,34 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
     case 'resizeGroup':
     case 'moveGroup':
     case 'rotateGroup': {
-      const tree = indexProjectTree(project)
-      const selected = subtreeIds(tree, command.ids)
-      const ids = project.objects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
-      const hasGroup = command.ids.some((id) => tree.byId.get(id)?.kind === 'group')
-      if (!command.ids.every((id) => tree.byId.has(id)) || ids.length < (hasGroup ? 1 : 2)) {
-        return { ok: false, error: 'Select a group or at least two existing boxes.' }
-      }
+      const selected = resolveGroupSelection(project, command.ids)
+      if ('error' in selected) return { ok: false, error: selected.error }
+      const ids = selected.boxes.map(({ id }) => id)
       if (command.type === 'resizeGroup') return resizeGroup(project, { ...command, ids })
       if (command.type === 'rotateGroup') return rotateGroup(project, ids, command.axis, command.side, collisions)
       return moveBoxes(project, ids, command.delta, collisions, command.force)
     }
     case 'moveToPlane':
     case 'resizeToPlane': {
-      const { id, direction } = command
+      const { direction } = command
       const planned = findPlaneTarget(project, command)
       if ('error' in planned) return { ok: false, error: planned.error }
+      const { target, frame, single, ids } = planned
       if (command.type === 'resizeToPlane') {
-        const { target, box, face } = planned
-        return applyProjectCommand(project, {
-          type: 'resizeObject', id, face, size: box.dimensions[face.axis] + Math.abs(target.delta),
+        const growth = Math.abs(target.delta)
+        return applyProjectCommand(project, single ? {
+          type: 'resizeObject', id: single.box.id, face: single.face,
+          size: single.box.dimensions[single.face.axis] + growth,
+        } : {
+          type: 'resizeGroup', ids, face: direction, size: frame.dimensions[direction.axis] + growth,
         }, collisions)
       }
-      const result = applyProjectCommand(project, {
-        type: 'moveObject', id, delta: axisVector(direction.axis, planned.target.delta),
-      }, collisions)
+      const delta = axisVector(direction.axis, target.delta)
+      const result = applyProjectCommand(project, single
+        ? { type: 'moveObject', id: single.box.id, delta }
+        : { type: 'moveGroup', ids, delta }, collisions)
       const blockerId = result.blockerIds?.[0]
-      if (!result.ok || blockerId === undefined) return result
+      if (!result.ok || result.notice || blockerId === undefined) return result
       const blocker = project.objects.find(({ id }) => id === blockerId)!
       return { ...result, notice: `Collision with ${blocker.name} stopped the move before alignment.` }
     }
@@ -394,6 +442,12 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
     const resolved = resizeLinkedFaces({ ...project, objects: geometry }, edited.id)
     if ('error' in resolved) return { ok: false, error: resolved.error }
     const hit = firstResizeContact(project.objects, resolved.objects)
+    const spaceTime = box.kind === 'spaceBox' ? 1 : firstSpaceExit(project.objects, resolved.objects)
+    if (spaceTime < hit.time) {
+      if (!('face' in command)) return { ok: false, error: spaceLimitNotice }
+      const objects = interpolateResize(project.objects, resolved.objects, spaceTime)
+      return { ok: true, project: { ...project, objects }, notice: spaceLimitNotice }
+    }
     if (hit.time === 1) return { ok: true, project: { ...project, objects: resolved.objects } }
     const blocker = project.objects.find(({ id }) => id === hit.blockerIds[0])!
     const notice = `Collision with ${blocker.name} limits the resize.`
@@ -405,5 +459,10 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
   if ('error' in graph) return { ok: false, error: graph.error }
   const resolved = reconcileEditedBox(geometry, edited, graph.byAxis)
   if ('error' in resolved) return { ok: false, error: resolved.error }
-  return applyExactPlacement(project.objects, geometry, { ...project, objects: resolved.objects }, collisions)
+  const editingSpace = box.kind === 'spaceBox'
+  if (!editingSpace && resolved.objects.some((object, index) =>
+    object.kind === 'spaceBox' && object !== project.objects[index])) {
+    return { ok: false, error: 'This rotation would move a Space reference.' }
+  }
+  return applyExactPlacement(project.objects, geometry, { ...project, objects: resolved.objects }, collisions, editingSpace)
 }

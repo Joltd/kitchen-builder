@@ -23,15 +23,21 @@ Use **Move by Distance** or **Resize by Distance**, click a signed marker, then 
 
 Boxes stop at obstacles and can slide along their faces. Hold **Shift** during a move drag to pass through obstacles. Releasing Shift keeps the current placement and restores collision checks for the next movement. Overlapping boxes stay marked until they separate.
 
+Use **Add Space Box** to define where furniture can be placed. Space boxes appear as outlines and can be selected under **Spaces** in the project tree. They can touch or overlap, and furniture can cross their interior seams. Hold **Shift** while dragging to move furniture outside Space. The tree marks furniture outside the allowed volume until it returns.
+
+Space faces are available as targets for **Move to Plane** and **Resize to Plane**. While picking faces for **Parallel Faces**, hover and click a Space face in the viewport just like a furniture face. Furniture faces have priority where they overlap Space on screen. You can also choose a Space face in Properties. Furniture can slide along the reference and follows edits to its position.
+
 Hold **Ctrl** (**Command** on macOS) when starting an X, Y, or Z drag in **Move** mode to drag a copy of the selected box. The original stays in place. Release the handle to select the copy, or press **Escape** to cancel. **Shift** also works during a copy drag. One **Undo** removes the copy.
 
-With one box selected, open **Move to Plane** and hover over or focus a direction marker on the box to preview the target face, plane, and distance. Click a marker or press Enter to move. The markers stay available for the next move. Press Escape to exit the mode.
+Select a box, a group, or several boxes and open **Move to Plane**. Hover over or focus a direction marker to preview the target face, plane, and distance from the leading side of the selection. Click a marker or press Enter to move. The markers stay available for the next move. Press Escape to exit the mode.
 
-Use **Resize to Plane** with the same markers to extend one face by the displayed distance while holding the opposite face fixed. The target may be off the path of the growing face. Resizing stops at blocking contacts and respects **Parallel Faces** and **Fixed Dimension** constraints.
+Use **Resize to Plane** with the same markers to extend one side of the box or selection bounds while holding the opposite side fixed. The target may be off the path of the growing face. Resizing stops at blocking contacts and respects **Parallel Faces** and **Fixed Dimension** constraints.
+
+Choose **Ruler** and pick two parallel box or Space faces in the viewport or from the lists in **Properties**. The ruler shows their perpendicular distance in millimeters. Use **Clear faces** to start another measurement or press Escape to exit.
 
 Use **Add Constraint** to pick a moving face and a reference face from two boxes. Set **Offset (mm)** and use **Flip Side** to preview either side of the reference. Linking opposite faces can drive the moving box's dimension, and the preview shows any resulting size change. Resizing the reference updates both linked faces. Apply the link or press Escape to discard the preview. Move either box perpendicular to the linked faces to carry the other box with it. Both can still slide along the faces where their other links allow it. Select the offset marker on a face or the link under **Constraints** to highlight both faces and open the controls for editing or removal.
 
-Ctrl-click or Cmd-click items in the tree or boxes in the viewport to toggle them in the selection. Choose **Group** to put two or more selected items under a new node in the tree. Select existing groups alongside other items to nest them. A group selected in the tree uses the same controls as a box selection. Drag a handle in **Resize** mode or enter a target dimension under **Selection bounds** in Properties. Entering a dimension holds the negative side of the selection fixed. Group resizing keeps touching faces together along the edited axis and respects fixed dimensions, links, and collisions. Use **Move** to drag the selection or **Move by Distance** to translate it along a signed project axis.
+Ctrl-click or Cmd-click items in the tree or boxes in the viewport to toggle them in the selection. Choose **Group** to put two or more selected items under a new node in the tree. Select existing groups alongside other items to nest them. Click the chevron next to a group or the **Spaces** heading to collapse or expand its branch. A group selected in the tree uses the same controls as a box selection. Drag a handle in **Resize** mode or enter a target dimension under **Selection bounds** in Properties. Entering a dimension holds the negative side of the selection fixed. Group resizing keeps touching faces together along the edited axis and respects fixed dimensions, links, and collisions. Use **Move** to drag the selection or **Move by Distance** to translate it along a signed project axis.
 
 Choose **Fixed Dimension** under **Add Constraint**, select a visible box edge, and apply to lock its current length. The lock follows the local axis of the edge through rotation. Select the lock under **Constraints** and choose **Remove** to edit the dimension again.
 
@@ -57,7 +63,7 @@ The production build is written to `dist/`. Use `npm run preview` to serve it lo
 | Фиксация линейного размера | Выбрать ребро и зафиксировать его длину по локальной оси детали | Задача 05 |
 | Перемещение до плоскости | Сдвигать деталь в выбранном направлении до ближайшей опорной плоскости, в том числе за пределами её траектории | Задача 06 |
 | Буфер обмена и история | Копировать, вырезать и вставлять один или несколько боксов, отменять и повторять завершённые изменения | Задача 07 |
-| Допустимый объём `Space` | Задавать помещение или габариты отдельного изделия одним боксом либо объединением связанных боксов. Мебель может пересекать их внутренние стыки | Бэклог |
+| Допустимый объём `Space` | Задавать общий допустимый объём одним боксом или объединением нескольких. Использовать грани Space для позиционирования и связей | Задача 09 |
 | Сохранение проекта | Сохранять и открывать проект в версионированном JSON | Задача 08 |
 | ИИ-агент | Читать структуру проекта, предлагать пакет изменений и показывать результат в редакторе перед применением | Бэклог |
 
@@ -69,7 +75,7 @@ The production build is written to `dist/`. Use `npm run preview` to serve it lo
 | 3D-вид | **Three.js и React Three Fiber** для сцены и выбора объектов, **`@react-three/drei`** для навигации и ручек перемещения. [React Three Fiber](https://r3f.docs.pmnd.rs/) · [Drei](https://github.com/pmndrs/drei) | Задачи 01 и 02 |
 | Столкновения | **Rapier** для геометрических запросов вдоль траектории. Правила остановки, подсветку и форсирование задаёт редактор. [Проверка траектории в Rapier](https://rapier.rs/docs/user_guides/javascript/scene_queries_shape_casting/) | Задача 03 |
 | Ограничения граней | Weighted graphs in TypeScript solve center-coordinate differences independently on each project axis. | Задача 04 |
-| Геометрия `Space` | **`manifold-3d`** — кандидат для булевых операций над объёмами, если это понадобится редактору составного `Space`. [Репозиторий Manifold](https://github.com/elalish/manifold) | Решение в задаче о составном `Space` |
+| Геометрия `Space` | Проверка покрытия объединением прямоугольных объёмов в TypeScript | Задача 09 |
 | Сервер и интеграции | **Node.js и Fastify** для серверного API, **PostgreSQL** для облачных проектов и **MCP** для внешних агентов. [Fastify](https://fastify.dev/docs/latest/) · [Инструменты MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | При переходе к сервису |
 
 ## Документы проекта
@@ -82,5 +88,6 @@ The production build is written to `dist/`. Use `npm run preview` to serve it lo
 - [Задача 06. Перемещение до плоскости](docs/tasks/06-move-to-plane.md)
 - [Задача 07. Буфер обмена и история действий](docs/tasks/07-clipboard-and-history.md)
 - [Задача 08. Сохранение и открытие проекта](docs/tasks/08-project-files.md)
+- [Задача 09. Допустимый объём Space](docs/tasks/09-spaces.md)
 - [Архитектура и правила расширения](ARCHITECTURE.md)
 - [Бэклог](BACKLOG.md)

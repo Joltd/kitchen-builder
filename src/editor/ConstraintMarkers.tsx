@@ -25,7 +25,7 @@ function groupByFace(boxes: readonly Box[], constraints: readonly ParallelFaces[
       const other = constraint[role === 'moving' ? 'reference' : 'moving']
       const box = boxById.get(face.boxId)
       const otherBox = boxById.get(other.boxId)
-      if (!box || !otherBox) continue
+      if (!box || !otherBox || box.kind === 'spaceBox') continue
 
       const key = `${face.boxId}/${face.axis}/${face.side}`
       let marker = faces.get(key)

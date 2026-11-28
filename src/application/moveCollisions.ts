@@ -1,5 +1,6 @@
 import { withAxis } from '../domain/project'
 import type { Axis, Box, ProjectVector } from '../domain/project'
+import { firstSpaceExit } from './spacePlacement'
 
 interface SweepHit {
   id: string
@@ -39,9 +40,9 @@ export function firstGroupContact(
   let first: (SweepHit & { moving: number; obstacle: number }) | null = null
   const movingIds = deltas.map(isMoving)
   for (let moving = 0; moving < boxes.length; moving += 1) {
-    if (!movingIds[moving]) continue
+    if (!movingIds[moving] || boxes[moving].kind === 'spaceBox') continue
     for (let obstacle = 0; obstacle < boxes.length; obstacle += 1) {
-      if (obstacle === moving || (movingIds[obstacle] && obstacle < moving)) continue
+      if (boxes[obstacle].kind === 'spaceBox' || obstacle === moving || (movingIds[obstacle] && obstacle < moving)) continue
       // Cast against the obstacle's starting pose in its own moving frame.
       const relative = difference(deltas[moving], deltas[obstacle])
       if (!isMoving(relative)) continue
@@ -58,10 +59,12 @@ export function resolveGroupMove(
   movement: { delta: ProjectVector; target?: Pick<Box, 'id' | 'center'> },
   collisions: CollisionQueries,
   force: boolean,
+  editingSpace = false,
 ) {
   let { delta } = movement
   const { target } = movement
   let objects = boxes
+  let spaceBlocked = false
   const blockerIds = new Set<string>()
   const targets = boxes.map((box) => box.id === target?.id
     ? target.center
@@ -71,8 +74,16 @@ export function resolveGroupMove(
   while (isMoving(delta)) {
     const deltas = objects.map((box) => groupDelta(box, delta, groups))
     const hit = force ? null : firstGroupContact(objects, deltas, collisions)
+    const proposed = objects.map((box, index) => isMoving(deltas[index]) ? { ...box, center: targets[index] } : box)
+    const spaceTime = force || editingSpace ? 1 : firstSpaceExit(objects, proposed)
+    if (spaceTime < 1 && spaceTime <= (hit?.time ?? 1)) {
+      objects = spaceTime === 0 ? objects : objects.map((box, index) => isMoving(deltas[index])
+        ? { ...box, center: translated(box.center, difference(targets[index], box.center), spaceTime) } : box)
+      spaceBlocked = true
+      break
+    }
     if (!hit) {
-      objects = objects.map((box, index) => isMoving(deltas[index]) ? { ...box, center: targets[index] } : box)
+      objects = proposed
       break
     }
 
@@ -92,5 +103,5 @@ export function resolveGroupMove(
     delta = withAxis(translated([0, 0, 0], delta, 1 - time), axis, 0)
   }
 
-  return { objects, blockerIds: [...blockerIds] }
+  return { objects, blockerIds: [...blockerIds], spaceBlocked }
 }

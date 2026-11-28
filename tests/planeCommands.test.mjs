@@ -10,9 +10,10 @@ const vite = await createServer({
 after(() => vite.close())
 
 const { findPlaneTarget } = await vite.ssrLoadModule('/src/application/planeTarget.ts')
+const { measurePlanes } = await vite.ssrLoadModule('/src/application/planeMeasurement.ts')
 const { applyProjectCommand } = await vite.ssrLoadModule('/src/application/projectCommands.ts')
 const { initializeRapierCollisions } = await vite.ssrLoadModule('/src/geometry/rapierCollisions.ts')
-const { boxBounds } = await vite.ssrLoadModule('/src/domain/project.ts')
+const { boxBounds, selectionFrame } = await vite.ssrLoadModule('/src/domain/project.ts')
 const collisions = await initializeRapierCollisions()
 
 const box = (id, center, dimensions = [100, 100, 100], orientation) => ({
@@ -200,4 +201,67 @@ test('fixed dimensions follow box rotation and a constrained growing face cannot
   const blocked = resize(linked)
   assert.equal(blocked.ok, false)
   assert.match(blocked.error, /constrained face/)
+})
+
+test('move to plane uses nested selection bounds and skips linked boxes that move with the selection', () => {
+  const first = { ...box('first', [0, 0, 0]), parentId: 'inner' }
+  const second = { ...box('second', [140, 0, 0], [100, 120, 100], [2, -1, 3]), parentId: 'outer' }
+  const follower = box('follower', [300, 350, 0])
+  const source = box('source', [500, -350, 0])
+  const scene = {
+    ...project([first, second, follower, source], [{
+      id: 'link', kind: 'parallelFaces',
+      moving: { boxId: follower.id, ...plusX }, reference: { boxId: first.id, ...plusX }, offset: 300, side: 1,
+    }]),
+    groups: [
+      { id: 'outer', kind: 'group', name: 'Outer' },
+      { id: 'inner', kind: 'group', name: 'Inner', parentId: 'outer' },
+    ],
+  }
+  const command = { type: 'moveToPlane', ids: ['outer', 'first'], direction: plusX }
+  const { target } = findPlaneTarget(scene, command)
+  assert.equal(target.face.boxId, source.id)
+  assert.equal(target.delta, 250)
+  assert.deepEqual(findPlaneTarget(scene, { type: 'moveToPlane', id: 'outer', direction: plusX }).target, target)
+  const moved = applyProjectCommand(scene, command, collisions)
+  assert.equal(moved.ok, true)
+  assert.deepEqual(moved.project.objects.map(({ center }) => center[0]), [250, 390, 550, 500])
+
+  const obstacle = box('obstacle', [520, 350, 0])
+  const blocked = applyProjectCommand({ ...scene, objects: [...scene.objects, obstacle] }, command, collisions)
+  assert.equal(blocked.ok, true)
+  assert.deepEqual(blocked.blockerIds, [obstacle.id])
+  assert.deepEqual(blocked.project.objects.map(({ center }) => center[0]), [120, 260, 420, 500, 520])
+})
+
+test('resize to a Space plane grows a selection with the opposite bound and locked width preserved', () => {
+  const first = box('first', [0, 0, 0])
+  const second = box('second', [100, 0, 0])
+  const space = { ...box('space', [0, 0, 0], [700, 300, 300]), kind: 'spaceBox' }
+  const scene = project([first, second, space], [{
+    id: 'lock', kind: 'fixedDimension', size: 100, edge: { boxId: first.id, axis: 0, sides: [1, 1] },
+  }])
+  const command = { type: 'resizeToPlane', ids: [first.id, second.id], direction: plusX }
+  assert.equal(findPlaneTarget(scene, command).target.face.boxId, space.id)
+  const resized = applyProjectCommand(scene, command, collisions)
+  assert.equal(resized.ok, true)
+  const [resizedFirst, resizedSecond, unchangedSpace] = resized.project.objects
+  const frame = selectionFrame([resizedFirst, resizedSecond])
+  assert.equal(frame.min[0], -50)
+  assert.equal(frame.max[0], 350)
+  assert.equal(resizedFirst.dimensions[0], 100)
+  assert.equal(boxBounds(resizedFirst).max[0], boxBounds(resizedSecond).min[0])
+  assert.equal(unchangedSpace, space)
+})
+
+test('ruler measures project planes including rotated faces, opposite faces and distinct coplanar faces', () => {
+  const first = box('first', [0, 0, 0])
+  const space = { ...box('space', [200, 400, 300], [80, 150, 100], [2, -1, 3]), kind: 'spaceBox' }
+  assert.deepEqual(measurePlanes(first, plusX, space, { axis: 1, side: 1 }), {
+    distance: 75, start: [50, 0, 0], end: [125, 0, 0], reference: [125, 400, 300],
+  })
+  assert.equal(measurePlanes(first, plusX, first, { axis: 0, side: -1 }).distance, 100)
+  assert.equal(measurePlanes(first, plusX, box('coplanar', [100, 300, 0]), { axis: 0, side: -1 }).distance, 0)
+  assert.equal(measurePlanes(first, plusX, first, plusX), undefined)
+  assert.equal(measurePlanes(first, plusX, space, { axis: 0, side: 1 }), undefined)
 })

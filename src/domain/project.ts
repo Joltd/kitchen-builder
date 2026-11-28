@@ -15,7 +15,7 @@ const quarterTurns: readonly Orientation[] = [
 
 export interface Box {
   readonly id: string
-  readonly kind: 'box'
+  readonly kind: 'box' | 'spaceBox'
   readonly name: string
   readonly parentId?: string
   readonly center: ProjectVector
