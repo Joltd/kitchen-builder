@@ -7,9 +7,11 @@ const format = 'kitchen-builder'
 const legacyVersion = 1
 const spaceVersion = 2
 const tagVersion = 3
+const visibilityVersion = 4
 
 export function serializeProject(project: Project) {
-  const version = project.tags !== undefined || project.objects.some(({ tagIds }) => tagIds !== undefined) ? tagVersion
+  const version = project.objects.some(({ hidden }) => hidden !== undefined) ? visibilityVersion
+    : project.tags !== undefined || project.objects.some(({ tagIds }) => tagIds !== undefined) ? tagVersion
     : project.objects.some(({ kind }) => kind === 'spaceBox') ? spaceVersion : legacyVersion
   return JSON.stringify({ format, version, project }, null, 2) + '\n'
 }
@@ -48,7 +50,8 @@ function isNamedNode(value: unknown): value is Record<string, unknown> & Pick<Bo
 function isBox(value: unknown, allowSpace: boolean): value is Box {
   return isNamedNode(value) && (value.kind === 'box' ||
     (allowSpace && value.kind === 'spaceBox' && value.parentId === undefined)) && isVector(value.center) &&
-    isVector(value.dimensions) && value.dimensions.every((size) => size > 0) && isOrientation(value.orientation)
+    isVector(value.dimensions) && value.dimensions.every((size) => size > 0) && isOrientation(value.orientation) &&
+    (value.hidden === undefined || typeof value.hidden === 'boolean')
 }
 
 function isGroup(value: unknown): value is Group {
@@ -96,16 +99,20 @@ export function parseProjectFile(contents: string): OpenProjectResult {
     return { ok: false, error: 'The file does not contain valid JSON.' }
   }
   if (!isRecord(file) || file.format !== format) return { ok: false, error: 'Choose a Kitchen Builder project file.' }
-  if (file.version !== legacyVersion && file.version !== spaceVersion && file.version !== tagVersion) {
+  const { version } = file
+  if (version !== legacyVersion && version !== spaceVersion && version !== tagVersion && version !== visibilityVersion) {
     return { ok: false, error: 'This project file version is unsupported.' }
   }
 
   const data = file.project
   if (!isRecord(data) || typeof data.name !== 'string' || !Array.isArray(data.objects) ||
-    !data.objects.every((box): box is Box => isBox(box, file.version !== legacyVersion))) {
+    !data.objects.every((box): box is Box => isBox(box, version >= spaceVersion))) {
     return { ok: false, error: 'The project contains invalid box data.' }
   }
   const { name, objects, groups, constraints, tags } = data
+  if (version < visibilityVersion && objects.some(({ hidden }) => hidden !== undefined)) {
+    return { ok: false, error: 'Visibility requires project file version 4.' }
+  }
   if (groups !== undefined && (!Array.isArray(groups) || !groups.every(isGroup))) {
     return { ok: false, error: 'The project contains invalid group data.' }
   }
@@ -116,7 +123,7 @@ export function parseProjectFile(contents: string): OpenProjectResult {
   if (tags !== undefined && (!Array.isArray(tags) || !tags.every(isTag))) {
     return { ok: false, error: 'The project contains invalid tag data.' }
   }
-  if (file.version !== tagVersion && (tags !== undefined || objects.some(({ tagIds }) => tagIds !== undefined))) {
+  if (version < tagVersion && (tags !== undefined || objects.some(({ tagIds }) => tagIds !== undefined))) {
     return { ok: false, error: 'Tags require project file version 3.' }
   }
   const tagIds = new Set(tags?.map(({ id }) => id))

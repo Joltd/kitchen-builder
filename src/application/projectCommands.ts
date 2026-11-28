@@ -17,6 +17,7 @@ export type ProjectCommand =
   | { type: 'addBox'; id: string; name: string }
   | { type: 'addSpaceBox'; id: string; name: string }
   | { type: 'renameNode'; id: string; name: string }
+  | { type: 'setVisibility'; ids: readonly string[]; visible: boolean }
   | TagCommand
   | { type: 'groupNodes'; id: string; name: string; ids: readonly string[] }
   | { type: 'removeObject'; id: string }
@@ -309,6 +310,18 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
       return groupNodes(project, command.id, command.name, command.ids)
     case 'renameNode':
       return renameNode(project, command.id, command.name)
+    case 'setVisibility': {
+      const tree = indexProjectTree(project)
+      if (!command.ids.every((id) => tree.byId.has(id))) {
+        return { ok: false, error: 'This object or group no longer exists.' }
+      }
+      const ids = subtreeIds(tree, command.ids)
+      const hidden = !command.visible
+      const objects = project.objects.map((box) => ids.has(box.id) && Boolean(box.hidden) !== hidden
+        ? { ...box, hidden: hidden || undefined } : box)
+      return { ok: true, project: objects.some((box, index) => box !== project.objects[index])
+        ? { ...project, objects } : project }
+    }
     case 'createTag':
     case 'assignTag':
     case 'unassignTag':

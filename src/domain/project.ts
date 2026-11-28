@@ -19,6 +19,7 @@ export interface Box {
   readonly name: string
   readonly parentId?: string
   readonly tagIds?: readonly string[]
+  readonly hidden?: boolean
   readonly center: ProjectVector
   readonly dimensions: ProjectVector
   // Each entry maps a positive local axis to a signed project axis (±1, ±2, ±3).

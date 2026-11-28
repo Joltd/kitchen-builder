@@ -44,7 +44,22 @@ test('opening rejects invalid JSON, unrelated files and unsupported versions', (
   const saved = JSON.parse(serializeProject(project))
   assert.match(parseProjectFile('{').error, /valid JSON/)
   assert.match(parseProjectFile(JSON.stringify(project)).error, /Kitchen Builder project/)
-  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 4 })).error, /version is unsupported/)
+  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 5 })).error, /version is unsupported/)
+})
+
+test('version 4 preserves hidden boxes alongside tags and validates visibility values', () => {
+  const hidden = {
+    ...project,
+    tags: [{ id: 'panel', name: 'Panel' }],
+    objects: [{ ...project.objects[0], hidden: true, tagIds: ['panel'] }, project.objects[1]],
+  }
+  const contents = serializeProject(hidden)
+  const saved = JSON.parse(contents)
+  assert.equal(saved.version, 4)
+  assert.deepEqual(parseProjectFile(contents), { ok: true, project: hidden })
+  assert.match(parseProjectFile(JSON.stringify({ ...saved, version: 3 })).error, /Visibility requires/)
+  saved.project.objects[0].hidden = 'false'
+  assert.match(parseProjectFile(JSON.stringify(saved)).error, /invalid box data/)
 })
 
 test('version 3 preserves shared and unused tags and rejects invalid assignments', () => {

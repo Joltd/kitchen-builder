@@ -55,7 +55,7 @@ export function findPlaneTarget(project: Project, command: PlaneCommand): PlaneP
   let closest: PlaneTarget | undefined
 
   for (const source of project.objects) {
-    if (movingIds.has(source.id)) continue
+    if (source.hidden || movingIds.has(source.id)) continue
     const bounds = boxBounds(source)
     for (const bound of ['min', 'max'] as const) {
       const coordinate = bounds[bound][axis]

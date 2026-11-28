@@ -6,11 +6,13 @@ interface ProjectTreeProps {
   tree: ProjectTreeIndex
   selectedIds: readonly string[]
   selectedSubtree: ReadonlySet<string>
+  visibleIds: ReadonlySet<string>
   blockerIds: readonly string[]
   overlappingIds: ReadonlySet<string>
   outsideIds: ReadonlySet<string>
   disabled: boolean
   onSelect: (id: string, toggle: boolean) => void
+  onSetVisibility: (id: string, visible: boolean) => void
 }
 
 export function ProjectTree({ tags, selectedTagId, onSelectTag, ...props }: ProjectTreeProps & {
@@ -71,8 +73,8 @@ function ProjectTreeBranch(props: ProjectTreeProps & {
   collapsedGroups: ReadonlySet<string>
   toggleGroup: (id: string) => void
 }) {
-  const { parentId, spaces = false, tree, selectedIds, selectedSubtree, blockerIds, overlappingIds, outsideIds,
-    disabled, onSelect, collapsedGroups, toggleGroup } = props
+  const { parentId, spaces = false, tree, selectedIds, selectedSubtree, visibleIds, blockerIds, overlappingIds, outsideIds,
+    disabled, onSelect, onSetVisibility, collapsedGroups, toggleGroup } = props
   const nodes = tree.children.get(parentId)?.filter(({ kind }) => (kind === 'spaceBox') === spaces)
   if (!nodes?.length) return null
   return (
@@ -83,9 +85,11 @@ function ProjectTreeBranch(props: ProjectTreeProps & {
         const overlapping = overlappingIds.has(node.id)
         const outside = outsideIds.has(node.id)
         const blocking = blockerIds.includes(node.id)
+        const visible = visibleIds.has(node.id)
+        const visibilityLabel = `${visible ? 'Hide' : 'Show'} ${node.name}`
         return (
           <li key={node.id}>
-            <div className="project-node-row">
+            <div className="project-node-row" data-hidden={!visible}>
               {isGroup && (
                 <button type="button" className="tree-toggle" aria-expanded={expanded} aria-label={node.name}
                   onClick={() => toggleGroup(node.id)}>
@@ -107,6 +111,10 @@ function ProjectTreeBranch(props: ProjectTreeProps & {
                 {overlapping && <span className="collision-label">Overlap</span>}
                 {outside && <span className="collision-label">Outside Space</span>}
                 {blocking && <span className="collision-label">Blocking</span>}
+              </button>
+              <button type="button" className="tree-visibility" aria-label={visibilityLabel} title={visibilityLabel}
+                disabled={disabled} onClick={() => onSetVisibility(node.id, !visible)}>
+                <span className="visibility-icon" aria-hidden="true" />
               </button>
             </div>
             {isGroup && expanded && <ProjectTreeBranch {...props} parentId={node.id} />}

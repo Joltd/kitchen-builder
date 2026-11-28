@@ -12,6 +12,7 @@ after(() => vite.close())
 const { applyProjectCommand, copyBoxes } = await vite.ssrLoadModule('/src/application/projectCommands.ts')
 const { recordProjectEdit, stepProjectHistory } = await vite.ssrLoadModule('/src/application/projectHistory.ts')
 const { axisVector, selectionFrame } = await vite.ssrLoadModule('/src/domain/project.ts')
+const { indexProjectTree, visibleNodeIds } = await vite.ssrLoadModule('/src/domain/projectTree.ts')
 const { initializeRapierCollisions } = await vite.ssrLoadModule('/src/geometry/rapierCollisions.ts')
 const collisions = await initializeRapierCollisions()
 
@@ -44,6 +45,32 @@ function apply(project, command) {
 function group(project, id, ids) {
   return apply(project, { type: 'groupNodes', id, name: id, ids })
 }
+
+test('visibility applies to individual bodies, nested groups and mixed selections in one history step', () => {
+  const nested = group(group(ungrouped, 'inner', ['left', 'middle']), 'outer', ['inner', 'right'])
+  const initial = { ...nested, objects: [...nested.objects, { ...box('space', [0, 0, 0]), kind: 'spaceBox' }] }
+  const setVisibility = (project, ids, visible) => apply(project, { type: 'setVisibility', ids, visible })
+  const visible = (project) => visibleNodeIds(indexProjectTree(project))
+
+  const partial = setVisibility(initial, ['left'], false)
+  assert.deepEqual(visible(partial), new Set(['middle', 'right', 'inner', 'outer', 'space']))
+  const selectedIds = ['outer', 'left', 'space']
+  const hidden = setVisibility(partial, selectedIds, false)
+  assert.equal(visible(hidden).size, 0)
+  assert.equal(hidden.groups, initial.groups)
+  assert.equal(hidden.objects[0], partial.objects[0])
+  assert.equal(setVisibility(hidden, selectedIds, false), hidden)
+  assert.equal(applyProjectCommand(hidden, { type: 'setVisibility', ids: ['left', 'missing'], visible: true }, collisions).ok, false)
+
+  const before = { project: partial, selectedIds }
+  const after = { project: hidden, selectedIds }
+  const history = recordProjectEdit(emptyHistory, before, after)
+  assert.equal(history.past.length, 1)
+  const undo = stepProjectHistory(history, 'undo')
+  assert.deepEqual(undo.revision, before)
+  assert.deepEqual(stepProjectHistory(undo.history, 'redo').revision, after)
+  assert.deepEqual(visible(setVisibility(hidden, selectedIds, true)), visible(initial))
+})
 
 test('boxes and Space boxes share tags, with assignments and renames in history', () => {
   const space = { ...box('space', [0, 0, 0]), kind: 'spaceBox' }

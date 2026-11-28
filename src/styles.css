@@ -208,6 +208,45 @@ h1, h2, h3, p, ul, dl, dd {
   padding: 0;
 }
 
+.project-objects .tree-visibility {
+  position: relative;
+  flex: 0 0 28px;
+  justify-content: center;
+  padding: 0;
+  color: var(--muted);
+}
+
+.visibility-icon {
+  display: grid;
+  place-items: center;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 15% 70%;
+  transform: rotate(-45deg);
+}
+
+.visibility-icon::before {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.project-node-row[data-hidden="true"] .project-node-name {
+  color: var(--muted);
+}
+
+.project-node-row[data-hidden="true"] .tree-visibility::after {
+  position: absolute;
+  width: 19px;
+  height: 1.5px;
+  background: currentColor;
+  transform: rotate(-45deg);
+  content: '';
+}
+
 .tree-chevron {
   flex: 0 0 6px;
   height: 6px;

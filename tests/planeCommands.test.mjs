@@ -80,6 +80,18 @@ test('all six move and resize directions use rotated world bounds and local face
   }
 })
 
+test('hidden bodies are skipped as plane targets and still block movement', () => {
+  const moving = box('moving', [0, 0, 0])
+  const hidden = { ...box('hidden', [300, 0, 0]), hidden: true }
+  const visible = box('visible', [600, 400, 0])
+  const scene = project([moving, hidden, visible])
+  assert.equal(findMoveToPlaneTarget(scene, moving.id, plusX).target.face.boxId, visible.id)
+  const result = move(scene)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.blockerIds, [hidden.id])
+  assert.deepEqual(result.project.objects[0].center, [200, 0, 0])
+})
+
 test('axis-linked followers are excluded as targets and their first collision limits the whole move', () => {
   const moving = box('moving', [550, 0, 0])
   const follower = box('follower', [800, 400, 0])

@@ -14,6 +14,19 @@ export function indexProjectTree({ objects, groups = [] }: Pick<Project, 'object
 
 export type ProjectTreeIndex = ReturnType<typeof indexProjectTree>
 
+export function visibleNodeIds(tree: ProjectTreeIndex) {
+  const visible = new Set<string>()
+  for (const node of tree.byId.values()) {
+    if (node.kind === 'group' || node.hidden) continue
+    let current: ProjectNode | undefined = node
+    while (current && !visible.has(current.id)) {
+      visible.add(current.id)
+      current = current.parentId === undefined ? undefined : tree.byId.get(current.parentId)
+    }
+  }
+  return visible
+}
+
 export function ancestors(tree: ProjectTreeIndex, id: string) {
   const ids: string[] = []
   let parentId = tree.byId.get(id)?.parentId

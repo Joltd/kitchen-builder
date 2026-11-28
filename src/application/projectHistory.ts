@@ -27,6 +27,7 @@ function sameBox(first: Box, second: Box) {
   const secondTags = second.tagIds ?? []
   return first === second || (first.id === second.id && first.name === second.name &&
     first.kind === second.kind && first.parentId === second.parentId &&
+    Boolean(first.hidden) === Boolean(second.hidden) &&
     firstTags.length === secondTags.length && firstTags.every((id, index) => id === secondTags[index]) &&
     sameVector(first.center, second.center) && sameVector(first.dimensions, second.dimensions) &&
     sameVector(first.orientation ?? identity, second.orientation ?? identity))

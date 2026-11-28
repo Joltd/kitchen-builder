@@ -11,7 +11,7 @@ import type { ProjectHistory } from '../application/projectHistory'
 import { outsideSpaceIds } from '../application/spacePlacement'
 import { axes, axisVector, constraintIncludes, fixedDimension, hasMixedBoxKinds, selectionFrame, withAxis } from '../domain/project'
 import type { Axis, Box, BoxFace, Constraint, EdgeReference, FaceReference, Group, ParallelFaces, Project, Tag } from '../domain/project'
-import { ancestors, indexProjectTree, subtreeIds } from '../domain/projectTree'
+import { ancestors, indexProjectTree, subtreeIds, visibleNodeIds } from '../domain/projectTree'
 import { BoxTags } from './BoxTags'
 import { ConstraintForm, ConstraintList, constraintCommand } from './ConstraintInspector'
 import type { ConstraintDraft } from './ConstraintInspector'
@@ -508,7 +508,7 @@ function edit(state: EditorState, action: EditorAction, collisions: CollisionQue
         state.initialProject.constraints ?? noConstraints, state.project.constraints ?? noConstraints)
       const draft: ConstraintDraft = link
         ? { ...link, offset: String(link.offset), editing: true }
-        : state.project.objects.length < 2
+        : state.project.objects.filter(({ hidden }) => !hidden).length < 2
           ? { id, kind: 'fixedDimension' }
           : { id, kind: 'parallelFaces', offset: '0', side: 1, editing: false }
       return {
@@ -696,17 +696,19 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
     [draftCommand, state.project, collisions])
   const gestureProject = state.preview?.project ?? state.project
   const boxes = (constraintPreview?.ok ? constraintPreview.project : gestureProject).objects
+  const visibleBoxes = useMemo(() => boxes.filter(({ hidden }) => !hidden), [boxes])
   const blockerIds = constraintPreview?.blockerIds ?? state.blockerIds
   const overlappingIds = useMemo(() => collisions.overlappingIds(boxes.filter(({ kind }) => kind === 'box')), [boxes, collisions])
   const outsideIds = useMemo(() => outsideSpaceIds(boxes), [boxes])
   const tree = useMemo(() => indexProjectTree({ objects: boxes, groups: gestureProject.groups }), [boxes, gestureProject.groups])
+  const visibleIds = useMemo(() => visibleNodeIds(tree), [tree])
   const selectedSubtree = useMemo(() => subtreeIds(tree, selectedIds), [tree, selectedIds])
-  const selectedBoxIds = boxes.filter(({ id }) => selectedSubtree.has(id)).map(({ id }) => id)
   const displayedSelection = state.preview?.copy ? [state.preview.copy.id] : selectedIds
   const displayedSubtree = state.preview?.copy ? new Set(displayedSelection) : selectedSubtree
   const selectedBoxes = boxes.filter(({ id }) => displayedSubtree.has(id))
   const selectedNode = displayedSelection.length === 1 ? tree.byId.get(displayedSelection[0]) : undefined
   const selectedBox = selectedNode && selectedNode.kind !== 'group' ? selectedNode : undefined
+  const hasVisibleSelection = selectedIds.some((id) => visibleIds.has(id))
   const planeDirection = planeEdit?.[planeEdit.input]
   const planeMode = planeEdit?.type
   const planePreview = useMemo(() => selectedIds.length && planeDirection && planeMode
@@ -720,11 +722,14 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
     ? measurePlanes(firstRulerBox, firstFace, secondRulerBox, secondFace) : undefined
   const mixedSelection = hasMixedBoxKinds(selectedBoxes)
   const groupFrame = !selectedBox && !mixedSelection ? selectionFrame(selectedBoxes) : undefined
-  const group = groupFrame && { ids: selectedIds, frame: groupFrame }
+  const viewportGroup = groupFrame && hasVisibleSelection ? { ids: selectedIds, frame: groupFrame } : undefined
+  const viewportBox = selectedBox?.hidden ? undefined : selectedBox
+  const canUseViewportSelection = Boolean(viewportBox || viewportGroup)
   const lockedAxes = selectedBox ? axes.filter((axis) => fixedDimension(gestureProject, selectedBox.id, axis)) : []
   const spaceCount = boxes.filter(({ kind }) => kind === 'spaceBox').length
   const objectCount = boxes.length - spaceCount
   const commit = (command: ProjectCommand) => dispatch({ type: 'commit', command })
+  const setVisibility = (ids: readonly string[], visible: boolean) => commit({ type: 'setVisibility', ids, visible })
   const preview = useCallback((command: ProjectCommand | null, copying?: boolean) => dispatch({ type: 'preview', command, copying }), [])
   const commitPreview = useCallback(() => dispatch({ type: 'commitPreview' }), [])
   const clearBlockers = useCallback(() => dispatch({ type: 'clearBlockers' }), [])
@@ -808,6 +813,13 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
             >
               Delete
             </button>
+            <button
+              type="button"
+              disabled={!selectedBoxes.length || !!draft || dragging}
+              onClick={() => setVisibility(selectedIds, !hasVisibleSelection)}
+            >
+              {selectedBoxes.length > 0 && !hasVisibleSelection ? 'Show selection' : 'Hide selection'}
+            </button>
           </div>
           <div className="object-actions tree-actions" role="group" aria-label="Edit project">
             {(Object.keys(editActions) as EditAction[]).map((type) => (
@@ -826,11 +838,13 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
             tree={tree}
             selectedIds={displayedSelection}
             selectedSubtree={displayedSubtree}
+            visibleIds={visibleIds}
             blockerIds={blockerIds}
             overlappingIds={overlappingIds}
             outsideIds={outsideIds}
             disabled={!!draft || dragging}
             onSelect={(id, toggle) => dispatch({ type: 'select', id, toggle })}
+            onSetVisibility={(id, visible) => setVisibility([id], visible)}
             tags={tags}
             selectedTagId={state.selectedTagId}
             onSelectTag={(id) => dispatch({ type: 'selectTag', id })}
@@ -839,10 +853,10 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
         </aside>
 
         <Viewport
-          boxes={boxes}
-          selectedBox={selectedBox}
-          selectedIds={selectedBoxIds}
-          group={group}
+          boxes={visibleBoxes}
+          selectedBox={viewportBox}
+          selectedIds={selectedBoxes.map(({ id }) => id)}
+          group={viewportGroup}
           lockedAxes={lockedAxes}
           blockerIds={blockerIds}
           overlappingIds={overlappingIds}
@@ -855,17 +869,17 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
           onClearBlockers={clearBlockers}
           onOpenDirectionEdit={(mode) => dispatch({ type: 'openDirectionEdit', mode })}
           onCloseDirectionEdit={closeDirectionEdit}
-          planeEdit={planeMode && (selectedBox || group) ? {
+          planeEdit={planeMode && canUseViewportSelection ? {
             type: planeMode,
             preview: planePreview,
             onPreview: (input, direction) => dispatch({ type: 'previewPlaneDirection', input, direction }),
             onApply: (direction) => commit({ type: planeMode, ids: selectedIds, direction }),
           } : undefined}
-          distanceEdit={distanceEdit ? {
+          distanceEdit={distanceEdit && canUseViewportSelection ? {
             ...distanceEdit,
             onPick: (direction) => dispatch({ type: 'pickDistanceDirection', direction }),
           } : undefined}
-          onRotate={directionEdit?.type === 'Rotate'
+          onRotate={directionEdit?.type === 'Rotate' && canUseViewportSelection
             ? (direction) => commit(rotationCommand(state.project, selectedIds, direction))
             : undefined}
           ruler={ruler ? { measurement: rulerMeasurement } : undefined}
@@ -904,7 +918,7 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
           } : undefined}
           error={distanceEdit ? null : state.error}
           onCommand={commit}
-          tool={distanceEdit && <DistanceForm
+          tool={distanceEdit && canUseViewportSelection && <DistanceForm
             key={`${distanceEdit.type}/${distanceEdit.direction ? directionLabel(distanceEdit.direction) : ''}`}
             {...distanceEdit}
             error={state.error}
@@ -912,7 +926,7 @@ export function Editor({ project, collisions }: { project: Project; collisions: 
             onCancel={() => dispatch({ type: 'pickDistanceDirection', direction: null })}
           />}
           form={ruler ? <PlaneRuler
-            boxes={boxes}
+            boxes={visibleBoxes}
             first={firstFace}
             second={secondFace}
             measurement={rulerMeasurement}

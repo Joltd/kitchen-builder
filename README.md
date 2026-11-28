@@ -43,6 +43,8 @@ Ctrl-click or Cmd-click items in the tree or boxes in the viewport to toggle the
 
 Choose **Fixed Dimension** under **Add Constraint**, select a visible box edge, and apply to lock its current length. The lock follows the local axis of the edge through rotation. Select the lock under **Constraints** and choose **Remove** to edit the dimension again.
 
+Use the eye button next to a box, Space box, or group in the project tree to hide or show it. Use **Hide selection** or **Show selection** to change the visibility of the entire selection, including boxes in nested groups. If any selected box is visible, the button hides them all. Hidden boxes remain selectable in the tree and their geometry still participates in collision, constraint, and Space checks. **Undo** and **Redo** restore visibility, and **Save** keeps it in the project file.
+
 Use **Copy**, **Cut**, and **Paste** in the project tree for boxes and groups. Pasted items keep their relative placement, group hierarchy, and constraints within the selection. **Undo** and **Redo** step through committed project edits. Use Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z. On macOS, use Command in place of Ctrl and Command+Shift+Z to redo. Inspector fields keep their usual text editing shortcuts.
 
 ```sh

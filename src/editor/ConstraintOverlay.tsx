@@ -91,7 +91,7 @@ export function ConstraintOverlay({ boxes, highlights, hover, signedOffset, dept
       {moving && highlights?.moving && <FaceHighlight box={moving} face={highlights.moving} role="moving" hover={false} depthTest={depthTest} />}
       {reference && highlights?.reference && <FaceHighlight box={reference} face={highlights.reference} role="reference" hover={false} depthTest={depthTest} />}
       {hovered && hover && <FaceHighlight box={hovered} face={hover.face} role={hover.role} hover />}
-      {reference && highlights?.reference && signedOffset !== undefined &&
+      {moving && reference && highlights?.reference && signedOffset !== undefined &&
         <OffsetMarker box={reference} face={highlights.reference} signedOffset={signedOffset} />}
     </>
   )

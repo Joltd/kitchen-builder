@@ -99,7 +99,8 @@ export function ConstraintForm({
   const parallel = draft.kind === 'parallelFaces' ? draft : undefined
   const movingBox = parallel?.moving && boxes.find(({ id }) => id === parallel.moving?.boxId)
   const movingAxis = movingBox && parallel?.moving ? facePlane(movingBox, parallel.moving).axis : undefined
-  const spaceFaces = parallel && !parallel.editing ? boxes.flatMap((box) =>
+  const visibleBoxes = boxes.filter(({ hidden }) => !hidden)
+  const spaceFaces = parallel && !parallel.editing ? visibleBoxes.flatMap((box) =>
     box.kind === 'spaceBox' && box.id !== movingBox?.id ? axes.flatMap((axis) =>
       ([-1, 1] as const).map((side) => ({ boxId: box.id, axis, side }))
         .filter((face) => movingAxis === undefined || facePlane(box, face).axis === movingAxis)) : []) : []
@@ -123,7 +124,7 @@ export function ConstraintForm({
           <select value={draft.kind} onChange={(event) => {
             onKind(event.target.value === 'fixedDimension' ? 'fixedDimension' : 'parallelFaces')
           }}>
-            <option value="parallelFaces" disabled={boxes.length < 2}>Parallel Faces</option>
+            <option value="parallelFaces" disabled={visibleBoxes.length < 2}>Parallel Faces</option>
             <option value="fixedDimension">Fixed Dimension</option>
           </select>
         </label>
