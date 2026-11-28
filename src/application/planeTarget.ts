@@ -1,12 +1,13 @@
 import { axes, boxBounds, fixedDimension, localAxis, selectionFrame } from '../domain/project'
-import type { Box, BoxFace, FaceReference, Project } from '../domain/project'
+import type { Axis, Box, BoxFace, FaceReference, Project } from '../domain/project'
 import { buildFaceConstraints, movementGroups, resizeFollowers } from './parallelFaces'
 import { resolveGroupSelection } from './projectGroups'
 
 export interface PlaneTarget {
-  face: FaceReference
+  axis: Axis
   coordinate: number
   delta: number
+  face?: FaceReference
 }
 
 export type PlaneEdit = 'moveToPlane' | 'resizeToPlane'
@@ -52,22 +53,29 @@ export function findPlaneTarget(project: Project, command: PlaneCommand): PlaneP
   const movingIds = type === 'moveToPlane' ? movementGroups(boxIds, graph.byAxis)[axis]
     : single ? resizeFollowers(single.box.id, graph.relations, axis, single.face) : new Set(boxIds)
   const leading = (side === 1 ? frame.max : frame.min)[axis]
-  let closest: PlaneTarget | undefined
+  function deltaAhead(coordinate: number) {
+    const delta = coordinate - leading
+    const distance = delta * side
+    const tolerance = Math.max(1e-8, Number.EPSILON * 8 * Math.max(Math.abs(leading), Math.abs(coordinate)))
+    return Number.isFinite(distance) && distance > tolerance ? delta : undefined
+  }
+
+  const originDelta = deltaAhead(0)
+  let closest: PlaneTarget | undefined = originDelta === undefined ? undefined
+    : { axis, coordinate: 0, delta: originDelta }
 
   for (const source of project.objects) {
     if (source.hidden || movingIds.has(source.id)) continue
     const bounds = boxBounds(source)
     for (const bound of ['min', 'max'] as const) {
       const coordinate = bounds[bound][axis]
-      const delta = coordinate - leading
-      const distance = delta * side
-      const tolerance = Math.max(1e-8, Number.EPSILON * 8 * Math.max(Math.abs(leading), Math.abs(coordinate)))
-      if (!Number.isFinite(distance) || distance <= tolerance) continue
-      if (closest && (distance > Math.abs(closest.delta) ||
-        (coordinate === closest.coordinate && source.id >= closest.face.boxId))) continue
+      const delta = deltaAhead(coordinate)
+      if (delta === undefined) continue
+      if (closest && (Math.abs(delta) > Math.abs(closest.delta) ||
+        (coordinate === closest.coordinate && closest.face && source.id >= closest.face.boxId))) continue
 
       const sourceFace = localFace(source, { axis, side: bound === 'min' ? -1 : 1 })
-      closest = { face: { ...sourceFace, boxId: source.id }, coordinate, delta }
+      closest = { axis, coordinate, delta, face: { ...sourceFace, boxId: source.id } }
     }
   }
 

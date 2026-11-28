@@ -33,7 +33,7 @@ test('off-path planes align in succession, skip already aligned faces, and resol
   const near = box('near', [900, 600, 0])
   const same = box('same', [900, -600, 0])
   const scene = project([moving, aligned, same, near])
-  const expected = { face: { boxId: 'near', axis: 0, side: -1 }, coordinate: 850, delta: 250 }
+  const expected = { axis: 0, coordinate: 850, delta: 250, face: { boxId: 'near', axis: 0, side: -1 } }
   assert.deepEqual(findMoveToPlaneTarget(scene, moving.id, plusX).target, expected)
   assert.deepEqual(findMoveToPlaneTarget(project([...scene.objects].reverse()), moving.id, plusX).target, expected)
 
@@ -61,7 +61,7 @@ test('all six move and resize directions use rotated world bounds and local face
       const coordinate = (600 - sourceHalf) * side
       const delta = coordinate - movingHalf * side
       assert.deepEqual(findMoveToPlaneTarget(scene, moving.id, direction).target, {
-        face: { boxId: 'source', axis: local, side: -side * normal }, coordinate, delta,
+        axis, coordinate, delta, face: { boxId: 'source', axis: local, side: -side * normal },
       })
       const result = move(scene, direction)
       assert.equal(result.ok, true)
@@ -78,6 +78,52 @@ test('all six move and resize directions use rotated world bounds and local face
       }
     }
   }
+})
+
+test('move and resize reach coordinate zero from either side on every project axis', () => {
+  for (const axis of [0, 1, 2]) {
+    for (const side of [-1, 1]) {
+      const direction = { axis, side }
+      const center = [300, 300, 300]
+      center[axis] = -300 * side
+      const moving = box('moving', center, [80, 160, 40], [2, -1, 3])
+      const scene = project([moving])
+      const leading = side === 1 ? 'max' : 'min'
+      const opposite = side === 1 ? 'min' : 'max'
+      const before = boxBounds(moving)
+      const target = { axis, coordinate: 0, delta: -before[leading][axis] }
+      assert.deepEqual(findMoveToPlaneTarget(scene, moving.id, direction).target, target)
+      assert.deepEqual(findPlaneTarget(scene, resizeCommand(direction)).target, target)
+
+      const moved = move(scene, direction)
+      assert.equal(moved.ok, true)
+      assert.equal(boxBounds(moved.project.objects[0])[leading][axis], 0)
+      assert.deepEqual(move(moved.project, direction), { ok: false, error: 'No plane ahead' })
+
+      const resized = resize(scene, direction)
+      assert.equal(resized.ok, true)
+      const after = boxBounds(resized.project.objects[0])
+      assert.equal(after[leading][axis], 0)
+      assert.equal(after[opposite][axis], before[opposite][axis])
+    }
+  }
+})
+
+test('coordinate zero competes with object faces and is skipped when already aligned', () => {
+  const moving = box('moving', [-250, 0, 0])
+  const near = box('near', [-100, 300, 0])
+  const coplanar = box('coplanar', [50, 300, 0])
+  const far = box('far', [250, 300, 0])
+  assert.equal(findMoveToPlaneTarget(project([moving, far, near]), moving.id, plusX).target.face.boxId, near.id)
+  assert.equal(findMoveToPlaneTarget(project([moving, far, coplanar]), moving.id, plusX).target.face.boxId, coplanar.id)
+
+  const first = move(project([moving, far]))
+  assert.equal(first.ok, true)
+  assert.equal(boxBounds(first.project.objects[0]).max[0], 0)
+  assert.equal(findMoveToPlaneTarget(first.project, moving.id, plusX).target.face.boxId, far.id)
+
+  const almostAligned = box('moving', [-50 - 1e-10, 0, 0])
+  assert.equal(findMoveToPlaneTarget(project([almostAligned, far]), moving.id, plusX).target.face.boxId, far.id)
 })
 
 test('hidden bodies are skipped as plane targets and still block movement', () => {

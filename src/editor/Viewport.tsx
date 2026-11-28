@@ -183,9 +183,11 @@ export function Viewport({
   const planePreview = planeEdit?.preview
   const planePlan = planePreview && 'target' in planePreview ? planePreview : undefined
   const planeTarget = planePlan?.target
-  const planeSource = planeTarget && boxes.find(({ id }) => id === planeTarget.face.boxId)
-  const planeStatus = planeTarget && planeSource
-    ? `${planeTool === 'Resize' ? '+' : ''}${formatDistance.format(Math.abs(planeTarget.delta))} mm · ${planeSource.name}`
+  const planeSourceId = planeTarget?.face?.boxId
+  const planeSource = planeSourceId === undefined ? undefined : boxes.find(({ id }) => id === planeSourceId)
+  const planeLabel = planeTarget?.face ? planeSource?.name : planeTarget && `${'XYZ'[planeTarget.axis]} = 0`
+  const planeStatus = planeTarget && planeLabel !== undefined
+    ? `${planeTool === 'Resize' ? '+' : ''}${formatDistance.format(Math.abs(planeTarget.delta))} mm · ${planeLabel}`
     : planePreview && 'error' in planePreview ? planePreview.error : ''
 
   useEffect(() => {
@@ -397,7 +399,7 @@ export function Viewport({
             depthTest={!ruler}
           />
           {ruler?.measurement && <PlaneMeasurementOverlay measurement={ruler.measurement} />}
-          {planePlan && planeSource && (
+          {planePlan && (
             <PlaneOverlay bounds={planePlan.frame} source={planeSource} target={planePlan.target} />
           )}
           {planeEdit && worldFrame && (

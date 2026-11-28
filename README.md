@@ -31,7 +31,7 @@ Space faces are available as targets for **Move to Plane** and **Resize to Plane
 
 Hold **Ctrl** (**Command** on macOS) when starting an X, Y, or Z drag in **Move** mode to drag a copy of the selected box. The original stays in place. Release the handle to select the copy, or press **Escape** to cancel. **Shift** also works during a copy drag. One **Undo** removes the copy.
 
-Select a box, a group, or several boxes and open **Move to Plane**. Hover over or focus a direction marker to preview the target face, plane, and distance from the leading side of the selection. Click a marker or press Enter to move. The markers stay available for the next move. Press Escape to exit the mode.
+Select a box, a group, or several boxes and open **Move to Plane**. Hover over or focus a direction marker to preview the nearest plane ahead and its distance from the leading side of the selection. Both plane tools consider visible box and Space faces and the project planes **X = 0**, **Y = 0**, and **Z = 0**. Click a marker or press Enter to move. The markers stay available for the next move. Press Escape to exit the mode.
 
 Use **Resize to Plane** with the same markers to extend one side of the box or selection bounds while holding the opposite side fixed. The target may be off the path of the growing face. Resizing stops at blocking contacts and respects **Parallel Faces** and **Fixed Dimension** constraints.
 

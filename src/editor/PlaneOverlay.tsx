@@ -1,24 +1,24 @@
 import { Line } from '@react-three/drei'
 import type { PlaneTarget } from '../application/planeTarget'
-import { axes, axisVector, boxBounds, facePlane, withAxis } from '../domain/project'
+import { axes, axisVector, boxBounds, withAxis } from '../domain/project'
 import type { Box, selectionFrame } from '../domain/project'
 import { FaceHighlight } from './ConstraintOverlay'
 import { toScenePosition } from './sceneCoordinates'
 
 export function PlaneOverlay({ bounds, source, target }: {
   bounds: Pick<NonNullable<ReturnType<typeof selectionFrame>>, 'min' | 'max'>
-  source: Box
+  source?: Box
   target: PlaneTarget
 }) {
-  const { axis } = facePlane(source, target.face)
+  const { axis, coordinate, face } = target
   const [u, v] = axes.filter((candidate) => candidate !== axis)
-  const sourceBounds = boxBounds(source)
+  const sourceBounds = source ? boxBounds(source) : bounds
   const padding = 60
   const minU = Math.min(bounds.min[u], sourceBounds.min[u]) - padding
   const maxU = Math.max(bounds.max[u], sourceBounds.max[u]) + padding
   const minV = Math.min(bounds.min[v], sourceBounds.min[v]) - padding
   const maxV = Math.max(bounds.max[v], sourceBounds.max[v]) + padding
-  const origin = axisVector(axis, target.coordinate)
+  const origin = axisVector(axis, coordinate)
   const point = (first: number, second: number) => toScenePosition(withAxis(withAxis(origin, u, first), v, second))
 
   return (
@@ -34,7 +34,7 @@ export function PlaneOverlay({ bounds, source, target }: {
         depthWrite={false}
         renderOrder={3}
       />
-      <FaceHighlight box={source} face={target.face} role="reference" hover={false} depthTest={false} />
+      {source && face && <FaceHighlight box={source} face={face} role="reference" hover={false} depthTest={false} />}
     </>
   )
 }
