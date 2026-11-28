@@ -14,8 +14,8 @@ interface ResizeGroup {
 export function resizeGroup(project: Project, { ids, face: { axis, side }, size }: ResizeGroup) {
   const selectedIds = new Set(ids)
   const selected = project.objects.filter(({ id }) => selectedIds.has(id))
-  if (selected.length < 2 || selected.length !== selectedIds.size) {
-    return { ok: false, error: 'Select at least two existing boxes to resize.' } as const
+  if (!selected.length || selected.length !== selectedIds.size) {
+    return { ok: false, error: 'Select existing boxes to resize.' } as const
   }
   if (!Number.isFinite(size) || size <= 0) return { ok: false, error: 'Enter a dimension greater than 0 mm.' } as const
   const graph = buildFaceConstraints(project)

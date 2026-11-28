@@ -11,9 +11,13 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. In Perspective, drag to orbit, right-drag to pan, and scroll to zoom. In Front, Top, and Side, drag to pan and scroll to zoom. Select the demo box in the viewport or the project tree to inspect its dimensions and center in millimeters.
+Open the local URL printed by Vite. The editor opens with an empty **Project** tree. In Perspective, drag to orbit, right-drag to pan, and scroll to zoom. In Front, Top, and Side, drag to pan and scroll to zoom.
 
-Use **Add box** in the project tree to place and select a new box to the right of the existing boxes. **Delete** removes the selected box. In **Move** mode, drag an axis marker to move along that project axis. In **Resize** mode, drag a labeled edge handle to change a local dimension while holding the opposite face fixed. Press Escape to cancel a drag. In Properties, type a center coordinate or local dimension in millimeters and press Enter or leave the field to apply it. Use the X, Y, and Z rotation buttons to turn the box 90° about the corresponding project axis.
+Use **Save** to write the current project to a JSON file. Your browser offers a save dialog when available or downloads `kitchen-builder.json`. Use **Open** to choose a project file from your computer. **Undo** after opening restores the previous project.
+
+Use **Add box** in the project tree to place and select a new box to the right of the existing boxes. Edit **Name** in Properties to rename the selected box or group. **Delete** removes the selection and any descendants of selected groups. In **Move** mode, drag an axis marker to move along that project axis. In **Resize** mode, drag a labeled edge handle to change a local dimension while holding the opposite face fixed. Press Escape to cancel a drag. In Properties, edit a name, center coordinate or local dimension and press Enter or leave the field to apply it.
+
+Choose **Rotate** in the viewport toolbar to show colored arcs for the project axes X, Y, and Z. Click a **−90°** or **+90°** marker, or activate it with Enter, to apply the turn. A single box rotates around its center. A group or multiple selected boxes turn together around the center of their shared bounds. Press Escape to exit **Rotate**. Each applied turn is one **Undo** step.
 
 Use **Move by Distance** or **Resize by Distance**, click a signed marker, then enter the change in millimeters in Properties and choose **Apply** or press Enter. Movement follows the selected project direction, and a negative value reverses it. Resizing changes the selected face of the box or group bounds with the opposite side fixed. Enter a negative value to shrink. Collisions and constraints can limit the applied change.
 
@@ -27,11 +31,11 @@ Use **Resize to Plane** with the same markers to extend one face by the displaye
 
 Use **Add Constraint** to pick a moving face and a reference face from two boxes. Set **Offset (mm)** and use **Flip Side** to preview either side of the reference. Linking opposite faces can drive the moving box's dimension, and the preview shows any resulting size change. Resizing the reference updates both linked faces. Apply the link or press Escape to discard the preview. Move either box perpendicular to the linked faces to carry the other box with it. Both can still slide along the faces where their other links allow it. Select the offset marker on a face or the link under **Constraints** to highlight both faces and open the controls for editing or removal.
 
-Ctrl-click or Cmd-click boxes in the tree or viewport to toggle them in the selection. Drag a selection handle in **Resize** mode or enter a target dimension under **Selection bounds** in Properties. Entering a dimension holds the negative side of the selection fixed. Group resizing keeps touching faces together along the edited axis and respects fixed dimensions, links, and collisions. Use **Move** to drag the selection or **Move by Distance** to translate it along a signed project axis.
+Ctrl-click or Cmd-click items in the tree or boxes in the viewport to toggle them in the selection. Choose **Group** to put two or more selected items under a new node in the tree. Select existing groups alongside other items to nest them. A group selected in the tree uses the same controls as a box selection. Drag a handle in **Resize** mode or enter a target dimension under **Selection bounds** in Properties. Entering a dimension holds the negative side of the selection fixed. Group resizing keeps touching faces together along the edited axis and respects fixed dimensions, links, and collisions. Use **Move** to drag the selection or **Move by Distance** to translate it along a signed project axis.
 
 Choose **Fixed Dimension** under **Add Constraint**, select a visible box edge, and apply to lock its current length. The lock follows the local axis of the edge through rotation. Select the lock under **Constraints** and choose **Remove** to edit the dimension again.
 
-Use **Copy**, **Cut**, and **Paste** in the project tree for one or more boxes. Pasted boxes keep their relative placement and constraints within the selection. **Undo** and **Redo** step through committed project edits. Use Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z. On macOS, use Command in place of Ctrl and Command+Shift+Z to redo. Inspector fields keep their usual text editing shortcuts.
+Use **Copy**, **Cut**, and **Paste** in the project tree for boxes and groups. Pasted items keep their relative placement, group hierarchy, and constraints within the selection. **Undo** and **Redo** step through committed project edits. Use Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z. On macOS, use Command in place of Ctrl and Command+Shift+Z to redo. Inspector fields keep their usual text editing shortcuts.
 
 ```sh
 npm test
@@ -49,12 +53,12 @@ The production build is written to `dist/`. Use `npm run preview` to serve it lo
 | Редактирование объектов | Добавлять и удалять боксы, перемещать их мышью, менять размеры за край или числом и поворачивать на 90° по осям проекта | Задача 02 |
 | Столкновения | Останавливать движение и растягивание у препятствий, видеть подсветку столкновения и при необходимости явно перемещать объект сквозь препятствие | Задачи 03 и 05 |
 | Параллельное ограничение по граням | Задавать расстояние между плоскостями двух граней с сохранением скольжения. При нулевом расстоянии плоскости совпадают | Задача 04 |
-| Групповое редактирование | Менять габариты выделения мышью или числом с сохранением стыков, связей и фиксированных размеров. Перемещать выделение мышью или на заданную дистанцию | Задача 05 |
+| Групповое редактирование | Менять габариты выделения мышью или числом с сохранением стыков, связей и фиксированных размеров. Перемещать выделение мышью или на заданную дистанцию и поворачивать вокруг центра общей рамки | Задача 05 |
 | Фиксация линейного размера | Выбрать ребро и зафиксировать его длину по локальной оси детали | Задача 05 |
 | Перемещение до плоскости | Сдвигать деталь в выбранном направлении до ближайшей опорной плоскости, в том числе за пределами её траектории | Задача 06 |
 | Буфер обмена и история | Копировать, вырезать и вставлять один или несколько боксов, отменять и повторять завершённые изменения | Задача 07 |
 | Допустимый объём `Space` | Задавать помещение или габариты отдельного изделия одним боксом либо объединением связанных боксов. Мебель может пересекать их внутренние стыки | Бэклог |
-| Сохранение проекта | Сохранять и открывать проект в версионированном JSON | Бэклог |
+| Сохранение проекта | Сохранять и открывать проект в версионированном JSON | Задача 08 |
 | ИИ-агент | Читать структуру проекта, предлагать пакет изменений и показывать результат в редакторе перед применением | Бэклог |
 
 ## Стек
@@ -77,5 +81,6 @@ The production build is written to `dist/`. Use `npm run preview` to serve it lo
 - [Задача 05. Групповое изменение размеров и фиксация габарита](docs/tasks/05-group-resize-and-fixed-dimension.md)
 - [Задача 06. Перемещение до плоскости](docs/tasks/06-move-to-plane.md)
 - [Задача 07. Буфер обмена и история действий](docs/tasks/07-clipboard-and-history.md)
+- [Задача 08. Сохранение и открытие проекта](docs/tasks/08-project-files.md)
 - [Архитектура и правила расширения](ARCHITECTURE.md)
 - [Бэклог](BACKLOG.md)

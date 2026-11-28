@@ -23,6 +23,7 @@ function sameVector(first: ProjectVector, second: ProjectVector) {
 
 function sameBox(first: Box, second: Box) {
   return first === second || (first.id === second.id && first.name === second.name &&
+    first.parentId === second.parentId &&
     sameVector(first.center, second.center) && sameVector(first.dimensions, second.dimensions) &&
     sameVector(first.orientation ?? identity, second.orientation ?? identity))
 }
@@ -31,9 +32,9 @@ export function recordProjectEdit(history: ProjectHistory, before: ProjectRevisi
   const first = before.project
   const second = after.project
   if (first === second) return history
-  // Commands retain the constraint list unless a constraint changes. Geometry can
+  // Commands retain the group and constraint lists unless they change. Geometry can
   // regain the same values through a drag that has produced new box instances.
-  const unchanged = first.name === second.name && first.constraints === second.constraints &&
+  const unchanged = first.name === second.name && first.groups === second.groups && first.constraints === second.constraints &&
     first.objects.length === second.objects.length && first.objects.every((box, index) => sameBox(box, second.objects[index]))
   if (unchanged) return history
   return {

@@ -15,9 +15,9 @@
 
 ## Модель и координаты
 
-- `Project` хранит объекты со стабильными ID. Базовый `Box` задаётся положением центра, тремя локальными размерами и ориентацией. Размеры положительные, числовые значения конечные.
+- `Project` хранит боксы в `objects`, а именованные группы в необязательном массиве `groups`. У боксов и групп уникальные ID на всё дерево. Необязательный `parentId` ссылается на родительскую группу. Узлы без родителя отображаются под корнем **Project**. Базовый `Box` задаётся положением центра, тремя локальными размерами и ориентацией. Размеры положительные, числовые значения конечные.
 - Единица модели — миллиметр. В проекте X направлена по ширине, Y — по глубине, Z — вверх. Преобразование в систему координат 3D-сцены выполняется на границе редактора.
-- The viewport maps project coordinates `(x, y, z)` in millimeters to Three.js coordinates `(x, z, -y)` in meters. The demo box starts axis-aligned. The editor stores selected object IDs separately from the project data and shares the selection between the tree, viewport, and inspector.
+- The viewport maps project coordinates `(x, y, z)` in millimeters to Three.js coordinates `(x, z, -y)` in meters. The editor stores selected tree node IDs separately from the project data and resolves selected groups to their descendant boxes for the viewport and selection bounds.
 - Поворот на 90° вокруг оси проекта сохраняет локальные размеры и ID граней. Ориентация хранится дискретно, чтобы повторные четверть-повороты давали точное положение граней. Изменение размера с одной стороны сдвигает центр и удерживает противоположную грань.
 - A box orientation stores the three signed project axes corresponding to its positive local X, Y, and Z axes. A missing orientation is axis-aligned. A local face is identified by its axis and sign, so the same face remains addressable after a rotation.
 - Ссылки на грани состоят из ID объекта и имени локальной грани. Выбранная грань остаётся той же при изменении размеров и повороте. Геометрия сцены и коллайдеры строятся из модели.
@@ -25,6 +25,10 @@
 ## Изменение проекта
 
 Ручки редактора и числовые поля преобразуют ввод в команды вроде `addBox`, `moveObject`, `resizeObject`, `rotateObject` и `removeObject`. Команда возвращает принятое изменение или причину ограничения. Для столкновений результат содержит достижимое положение и ID препятствий, чтобы интерфейс мог показать подсветку.
+
+`renameNode` меняет имя бокса или группы. `groupNodes` переносит верхние узлы выделения в новую группу под их ближайшим общим родителем и сохраняет координаты боксов. Удаление группы удаляет её потомков. После удаления или переноса опустевшие группы убираются из дерева. Команды `moveGroup` и `resizeGroup` принимают ID боксов и групп, раскрывают вложенные группы и учитывают каждый бокс один раз.
+
+Режим **Rotate** передаёт в `rotateObject` или `rotateGroup` ось проекта и знак четверть-поворота. Групповая команда раскрывает выделение по дереву и поворачивает центры и ориентации боксов вокруг центра общей габаритной рамки. Локальные размеры и ссылки на грани или рёбра сохраняются. Групповой поворот отклоняется, если итоговое положение нарушает **Parallel Faces** либо создаёт или усиливает пересечение с невыделенным боксом. Маркеры строятся по применённой геометрии. Команда выполняется при активации маркера.
 
 Во время жеста редактор отображает предпросмотр. Завершение применяет одну операцию, а отмена жеста возвращает исходное состояние. Граница завершённой операции используется для истории из [задачи 07](docs/tasks/07-clipboard-and-history.md) и для будущего применения пакетов команд от агента.
 
@@ -42,9 +46,13 @@ A copy drag starts a duplicate at the source box and uses the ordinary move comm
 
 В [задаче 07](docs/tasks/07-clipboard-and-history.md) буфер содержит снимок выбранных объектов и ограничений, целиком относящихся к выделению. Вставка в одной операции обновляет ID и ссылки и размещает все копии с общим сдвигом. История учитывает завершённые изменения модели и отделена от состояния буфера, камеры и предпросмотра.
 
-Clipboard snapshots share immutable box and constraint data with the project. Paste remaps that data to fresh IDs and places the group using the 80 mm spacing shared with **Add box**. Cut uses the same removal command as Delete and removes every link touching the removed boxes.
+Clipboard snapshots retain selected groups and their descendants. Copied nodes whose parent lies outside the selection become roots in the snapshot. Paste assigns fresh IDs to boxes, groups and constraints, remaps their references and places the selection using the 80 mm spacing shared with **Add box**. Cut uses the same removal command as Delete and removes every link touching the removed boxes.
 
 The editor records the project and selection before and after each committed change. Undo and redo restore those snapshots directly, preserving IDs and link references. A new model change clears redo history. Clipboard contents and ID counters are editor session state and remain current through undo and redo.
+
+## Файлы проекта
+
+Формат из [задачи 08](docs/tasks/08-project-files.md) хранит поля `format: "kitchen-builder"`, `version: 1` и `project`. В файл записывается последнее применённое состояние модели. Слой приложения проверяет типы данных, геометрию, иерархию и ссылки ограничений перед открытием. Редактор применяет загруженный проект одной записью истории и сбрасывает выделение и предпросмотр. Чтение и запись файлов выполняет браузерный слой.
 
 ## Ограничения и столкновения
 
@@ -76,6 +84,6 @@ The group command solves face displacements along the edited project axis. It ho
 
 - Добавлять новое действие через команду приложения. Для новой геометрической библиотеки вводить адаптер у границы слоя, где она используется.
 - Переиспользовать правила и вычисления для числового ввода, перетаскивания и агента. Различия в поведении, например остановку жеста у препятствия, выражать в параметрах операции и её результате.
-- Хранить проектные данные отдельно от камеры, выделения и жеста. При добавлении сохранения версионировать формат и учитывать ранее сохранённые проекты.
+- Хранить проектные данные отдельно от камеры, выделения и жеста. При изменении формата файла учитывать ранее сохранённые версии.
 - Проверять новые правила на конкретных сценариях из задания. Для геометрии в первую очередь проверять границы, быстрые перемещения и операции с несколькими затронутыми деталями.
 - Существенное изменение архитектуры фиксировать здесь вместе с изменением кода. Работу, отложенную во время выполнения задачи, записывать в [бэклог](BACKLOG.md) с указанием, откуда она возникла.

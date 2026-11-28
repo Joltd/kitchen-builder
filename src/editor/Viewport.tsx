@@ -20,8 +20,9 @@ import { ConstraintMarkers } from './ConstraintMarkers'
 import { boxFaceFromSceneNormal, ConstraintOverlay } from './ConstraintOverlay'
 import type { FaceHighlights, FaceRole } from './ConstraintOverlay'
 import { DirectionHandles } from './DirectionHandles'
-import type { PlaneInput } from './DirectionHandles'
+import type { MarkerInput } from './DirectionHandles'
 import { PlaneOverlay } from './PlaneOverlay'
+import { RotationHandles } from './RotationHandles'
 import { boxRotation, millimetersPerMeter, toScenePosition } from './sceneCoordinates'
 
 const views = ['Perspective', 'Front', 'Top', 'Side'] as const
@@ -47,8 +48,13 @@ const formatDistance = new Intl.NumberFormat('en', { maximumFractionDigits: 3, u
 const planeLabels = { moveToPlane: 'Move to Plane', resizeToPlane: 'Resize to Plane' }
 export const distanceLabels = { moveByDistance: 'Move by Distance', resizeByDistance: 'Resize by Distance' }
 export type DistanceEdit = keyof typeof distanceLabels
-type DirectionMode = PlaneEdit | DistanceEdit
-const editModes = ['Move', 'moveByDistance', 'moveToPlane', 'Resize', 'resizeByDistance', 'resizeToPlane'] as const
+type DirectionMode = PlaneEdit | DistanceEdit | 'Rotate'
+const editModes = ['Move', 'moveByDistance', 'moveToPlane', 'Resize', 'resizeByDistance', 'resizeToPlane', 'Rotate'] as const
+const directionControls = {
+  moveByDistance: 'distance-directions', resizeByDistance: 'distance-directions',
+  moveToPlane: 'plane-directions', resizeToPlane: 'plane-directions', Rotate: 'rotation-directions',
+} satisfies Record<DirectionMode, string>
+const directionLabels = { ...planeLabels, ...distanceLabels, Rotate: 'Rotate' }
 
 function ViewCamera({ view }: { view: View }) {
   const { width, height } = useThree((state) => state.size)
@@ -104,7 +110,7 @@ interface ViewportProps {
   boxes: readonly Box[]
   selectedBox: Box | undefined
   selectedIds: readonly string[]
-  groupFrame?: NonNullable<ReturnType<typeof selectionFrame>>
+  group?: { frame: NonNullable<ReturnType<typeof selectionFrame>>; ids: readonly string[] }
   lockedAxes: readonly Axis[]
   blockerIds: readonly string[]
   overlappingIds: ReadonlySet<string>
@@ -119,7 +125,7 @@ interface ViewportProps {
   planeEdit?: {
     type: PlaneEdit
     preview?: ReturnType<typeof findPlaneTarget>
-    onPreview: (input: PlaneInput, direction: BoxFace | null) => void
+    onPreview: (input: MarkerInput, direction: BoxFace | null) => void
     onApply: (direction: BoxFace) => void
   }
   distanceEdit?: {
@@ -127,6 +133,7 @@ interface ViewportProps {
     direction: BoxFace | null
     onPick: (direction: BoxFace) => void
   }
+  onRotate?: (direction: BoxFace) => void
   addingConstraint: boolean
   onAddConstraint: () => void
   constraints: readonly ParallelFaces[]
@@ -140,9 +147,9 @@ interface ViewportProps {
 }
 
 export function Viewport({
-  boxes, selectedBox, selectedIds, groupFrame, lockedAxes, blockerIds, overlappingIds, dragging, setDragging,
+  boxes, selectedBox, selectedIds, group, lockedAxes, blockerIds, overlappingIds, dragging, setDragging,
   onSelect, onPreview, onCommitPreview, onClearBlockers,
-  onOpenDirectionEdit, onCloseDirectionEdit, planeEdit, distanceEdit,
+  onOpenDirectionEdit, onCloseDirectionEdit, planeEdit, distanceEdit, onRotate,
   addingConstraint, onAddConstraint, constraints, inspectedConstraintId, onInspectConstraint,
   faceHighlights, edgeHighlight, onPickEdge, offsetMarker, faceSelection,
 }: ViewportProps) {
@@ -155,9 +162,11 @@ export function Viewport({
   const perspective = view === 'Perspective'
   const planeMode = planeEdit?.type
   const distanceMode = distanceEdit?.type
-  const directionMode = planeMode ?? distanceMode
+  const directionMode = planeMode ?? distanceMode ?? (onRotate ? 'Rotate' : undefined)
+  const groupFrame = group?.frame
   const showGroupFrame = groupFrame && !addingConstraint
   const worldGeometry = selectedBox && { center: selectedBox.center, dimensions: projectDimensions(selectedBox) }
+  const rotationFrame = worldGeometry ?? groupFrame
   const distanceGeometry = (distanceMode === 'resizeByDistance' ? selectedBox : worldGeometry) ?? groupFrame
   const planeTool = planeMode === 'resizeToPlane' ? 'Resize' : 'Move'
   const planePreview = planeEdit?.preview
@@ -189,14 +198,13 @@ export function Viewport({
               key={option}
               ref={(button) => { directionTriggers.current[option] = button }}
               type="button"
-              disabled={!(selectedBox || (groupFrame && (option === 'moveByDistance' || option === 'resizeByDistance'))) ||
+              disabled={!(selectedBox || (groupFrame && option !== 'moveToPlane' && option !== 'resizeToPlane')) ||
                 dragging || addingConstraint}
               aria-pressed={directionMode === option}
-              aria-controls={planeMode === option ? 'plane-directions'
-                : distanceMode === option ? 'distance-directions' : undefined}
+              aria-controls={directionMode === option ? directionControls[option] : undefined}
               onClick={() => directionMode === option ? onCloseDirectionEdit() : onOpenDirectionEdit(option)}
             >
-              {option === 'moveByDistance' || option === 'resizeByDistance' ? distanceLabels[option] : planeLabels[option]}
+              {directionLabels[option]}
             </button>
           ) : (
             <button
@@ -346,7 +354,7 @@ export function Viewport({
               geometry={worldGeometry}
               portal={handleLayer}
               tool={`${planeTool} to plane`}
-              groupId="plane-directions"
+              groupId={directionControls[planeEdit.type]}
               status={planeStatus}
               onPreview={planeEdit.onPreview}
               onApply={planeEdit.onApply}
@@ -358,10 +366,19 @@ export function Viewport({
               geometry={distanceGeometry}
               portal={handleLayer}
               tool={distanceLabels[distanceEdit.type]}
-              groupId="distance-directions"
+              groupId={directionControls[distanceEdit.type]}
               selected={distanceEdit.direction}
               lockedAxes={distanceEdit.type === 'resizeByDistance' && selectedBox ? lockedAxes : undefined}
               onApply={distanceEdit.onPick}
+            />
+          )}
+          {onRotate && rotationFrame && (
+            <RotationHandles
+              key={JSON.stringify(selectedIds)}
+              frame={rotationFrame}
+              onApply={onRotate}
+              portal={handleLayer}
+              groupId={directionControls.Rotate}
             />
           )}
           {!directionMode && edgeHighlight && <EdgeHighlight boxes={boxes} edge={edgeHighlight} />}
@@ -379,8 +396,8 @@ export function Viewport({
           )}
           {!addingConstraint && !directionMode && (selectedBox || groupFrame) && (
             <BoxHandles
-              key={JSON.stringify(selectedIds)}
-              target={selectedBox ? { box: selectedBox, lockedAxes } : { frame: groupFrame!, ids: selectedIds }}
+              key={JSON.stringify(group?.ids ?? selectedIds)}
+              target={selectedBox ? { box: selectedBox, lockedAxes } : group!}
               mode={mode}
               portal={handleLayer}
               setDragging={setDragging}
@@ -407,6 +424,7 @@ export function Viewport({
           {addingConstraint && <span><kbd>Esc</kbd> Cancel constraint</span>}
           {planeMode && <span><kbd>Click a marker</kbd> {planeTool} to plane</span>}
           {distanceMode && <span><kbd>Click a marker</kbd> Enter distance</span>}
+          {onRotate && <span><kbd>Click a marker</kbd> Turn 90°</span>}
           {directionMode && <span><kbd>Esc</kbd> Exit mode</span>}
           {!addingConstraint && !directionMode && selectedBox && <span><kbd>Drag a handle</kbd> {mode === 'Move' ? 'Move box' : 'Resize box'}</span>}
           {!directionMode && showGroupFrame && <span><kbd>Drag a handle</kbd> {mode === 'Move' ? 'Move selection' : 'Resize selection'}</span>}

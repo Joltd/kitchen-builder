@@ -17,6 +17,7 @@ export interface Box {
   readonly id: string
   readonly kind: 'box'
   readonly name: string
+  readonly parentId?: string
   readonly center: ProjectVector
   readonly dimensions: ProjectVector
   // Each entry maps a positive local axis to a signed project axis (±1, ±2, ±3).
@@ -148,12 +149,20 @@ export function selectionFrame(boxes: readonly Box[]) {
   return { min, max, center, dimensions }
 }
 
-export function rotateBox(box: Box, axis: Axis): Box {
+export function rotateBox(box: Box, axis: Axis, side: Side = 1, pivot = box.center): Box {
   const turn = quarterTurns[axis]
-  const rotateDirection = (direction: SignedAxis) =>
-    (turn[Math.abs(direction) - 1] * Math.sign(direction)) as SignedAxis
+  const rotateDirection = (direction: SignedAxis) => {
+    const source = Math.abs(direction) - 1
+    return (turn[source] * Math.sign(direction) * (source === axis ? 1 : side)) as SignedAxis
+  }
   const [x, y, z] = box.orientation ?? identity
-  return { ...box, orientation: [rotateDirection(x), rotateDirection(y), rotateDirection(z)] }
+  const first = (axis + 1) % 3 as Axis
+  const second = (axis + 2) % 3 as Axis
+  const center = withAxis(
+    withAxis(box.center, first, pivot[first] - side * (box.center[second] - pivot[second])),
+    second, pivot[second] + side * (box.center[first] - pivot[first]),
+  )
+  return { ...box, center, orientation: [rotateDirection(x), rotateDirection(y), rotateDirection(z)] }
 }
 
 export function resizeBoxFromFace(box: Box, face: BoxFace, size: number): Box {
@@ -173,18 +182,15 @@ export function resizeBoxFromFace(box: Box, face: BoxFace, size: number): Box {
 export interface Project {
   readonly name: string
   readonly objects: readonly Box[]
+  readonly groups?: readonly Group[]
   readonly constraints?: readonly Constraint[]
 }
 
-export const demoProject: Project = {
-  name: 'Demo project',
-  objects: [
-    {
-      id: 'demo-box',
-      kind: 'box',
-      name: 'Demo box',
-      center: [720, 500, 360],
-      dimensions: [1200, 750, 720],
-    },
-  ],
+export interface Group {
+  readonly id: string
+  readonly kind: 'group'
+  readonly name: string
+  readonly parentId?: string
 }
+
+export type ProjectNode = Box | Group

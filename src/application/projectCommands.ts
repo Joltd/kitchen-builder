@@ -1,18 +1,22 @@
 import { axes, axisVector, boxBounds, fixedDimension, resizeBoxFromFace, rotateBox, selectionFrame, withAxis } from '../domain/project'
-import type { Axis, Box, BoxFace, Constraint, EdgeReference, ParallelFaces, Project, ProjectVector, Side } from '../domain/project'
+import type { Axis, Box, BoxFace, Constraint, EdgeReference, Group, ParallelFaces, Project, ProjectVector, Side } from '../domain/project'
+import { indexProjectTree, subtreeIds } from '../domain/projectTree'
 import { difference, firstGroupContact, resolveGroupMove } from './moveCollisions'
 import type { CollisionQueries } from './moveCollisions'
 import { findPlaneTarget } from './planeTarget'
 import type { PlaneCommand } from './planeTarget'
-import { buildFaceConstraints, movementGroups, placeParallelFaces, reconcileEditedBox, resizeLinkedFaces } from './parallelFaces'
+import { buildFaceConstraints, checkParallelFacePlacement, movementGroups, placeParallelFaces, reconcileEditedBox, resizeLinkedFaces } from './parallelFaces'
 import { resizeGroup } from './groupResize'
+import { groupNodes, pruneEmptyGroups, renameNode } from './projectGroups'
 import { firstResizeContact, interpolateResize } from './resizeCollisions'
 
 export type ProjectCommand =
   | { type: 'addBox'; id: string; name: string }
+  | { type: 'renameNode'; id: string; name: string }
+  | { type: 'groupNodes'; id: string; name: string; ids: readonly string[] }
   | { type: 'removeObject'; id: string }
   | { type: 'removeObjects'; ids: readonly string[] }
-  | { type: 'pasteBoxes'; clipboard: ProjectClipboard; boxIds: readonly string[]; constraintIds: readonly string[] }
+  | { type: 'pasteBoxes'; clipboard: ProjectClipboard; boxIds: readonly string[]; constraintIds: readonly string[]; groupIds?: readonly string[] }
   | { type: 'duplicateBox'; sourceId: string; id: string; constraintIds: readonly string[]; delta: ProjectVector; force?: boolean }
   | ({ type: 'moveObject'; id: string; force?: boolean } &
     ({ center: ProjectVector } | { delta: ProjectVector }))
@@ -21,7 +25,8 @@ export type ProjectCommand =
   | { type: 'resizeObject'; id: string; dimensions: ProjectVector }
   | { type: 'resizeObject'; id: string; face: BoxFace; size: number }
   | { type: 'resizeGroup'; ids: readonly string[]; face: BoxFace; size: number }
-  | { type: 'rotateObject'; id: string; axis: Axis }
+  | { type: 'rotateObject'; id: string; axis: Axis; side?: Side }
+  | { type: 'rotateGroup'; ids: readonly string[]; axis: Axis; side: Side }
   | { type: 'addConstraint'; constraint: ParallelFaces }
   | { type: 'addFixedDimension'; id: string; edge: EdgeReference }
   | { type: 'editConstraint'; id: string; offset: number; side: Side }
@@ -34,6 +39,7 @@ type CommandResult =
 export interface ProjectClipboard {
   readonly objects: readonly Box[]
   readonly constraints: readonly Constraint[]
+  readonly groups?: readonly Group[]
 }
 
 const boxPlacementGap = 80
@@ -49,11 +55,14 @@ function hasAllBoxes(constraint: Constraint, hasBox: (id: string) => boolean) {
 }
 
 export function copyBoxes(project: Project, ids: readonly string[]): ProjectClipboard | null {
-  const selected = new Set(ids)
-  const objects = project.objects.filter(({ id }) => selected.has(id))
+  const selected = subtreeIds(indexProjectTree(project), ids)
+  const detachFromOutside = <Node extends Box | Group>(node: Node) =>
+    node.parentId !== undefined && !selected.has(node.parentId) ? { ...node, parentId: undefined } : node
+  const objects = project.objects.filter(({ id }) => selected.has(id)).map(detachFromOutside)
   if (!objects.length) return null
+  const groups = project.groups?.filter(({ id }) => selected.has(id)).map(detachFromOutside)
   const constraints = (project.constraints ?? []).filter((link) => hasAllBoxes(link, (id) => selected.has(id)))
-  return { objects, constraints }
+  return groups?.length ? { objects, constraints, groups } : { objects, constraints }
 }
 
 function idsAreAvailable(ids: readonly string[], originals: readonly { id: string }[], existing: readonly { id: string }[]) {
@@ -62,21 +71,35 @@ function idsAreAvailable(ids: readonly string[], originals: readonly { id: strin
   return unique.size === ids.length && originals.every(({ id }) => !unique.has(id)) && existing.every(({ id }) => !unique.has(id))
 }
 
-function appendCopies(project: Project, clipboard: ProjectClipboard, boxIds: readonly string[], constraintIds: readonly string[], deltaX = 0): CommandResult {
-  const { objects, constraints } = clipboard
+function appendCopies(
+  project: Project, clipboard: ProjectClipboard, boxIds: readonly string[], constraintIds: readonly string[],
+  deltaX = 0, groupIds: readonly string[] = [],
+): CommandResult {
+  const { objects, constraints, groups = [] } = clipboard
+  const existingGroups = project.groups ?? []
   const existingLinks = project.constraints ?? []
-  if (!idsAreAvailable(boxIds, objects, project.objects) || !idsAreAvailable(constraintIds, constraints, existingLinks)) {
-    return { ok: false, error: 'Copying requires a new ID for each box and constraint.' }
+  if (boxIds.length !== objects.length || groupIds.length !== groups.length ||
+    !idsAreAvailable([...boxIds, ...groupIds], [...objects, ...groups], [...project.objects, ...existingGroups]) ||
+    !idsAreAvailable(constraintIds, constraints, existingLinks)) {
+    return { ok: false, error: 'Copying requires a new ID for each box, group and constraint.' }
   }
 
+  const tree = indexProjectTree(clipboard)
+  const roots = tree.children.get(undefined)?.map(({ id }) => id) ?? []
+  if (subtreeIds(tree, roots).size !== objects.length + groups.length ||
+    [...tree.children.keys()].some((id) => id !== undefined && tree.byId.get(id)?.kind !== 'group')) {
+    return { ok: false, error: 'The clipboard contains an invalid group hierarchy.' }
+  }
+  const remappedGroups = new Map(groups.map(({ id }, index) => [id, groupIds[index]]))
+  const remapParent = <Node extends Box | Group>(node: Node, id: string): Node =>
+    node.parentId === undefined ? { ...node, id } : { ...node, id, parentId: remappedGroups.get(node.parentId)! }
   const remappedIds = new Map(objects.map(({ id }, index) => [id, boxIds[index]]))
   if (!constraints.every((link) => hasAllBoxes(link, (id) => remappedIds.has(id)))) {
     return { ok: false, error: 'The clipboard contains a constraint with a missing box.' }
   }
 
   const copies = objects.map((box, index) => ({
-    ...box,
-    id: boxIds[index],
+    ...remapParent(box, boxIds[index]),
     center: deltaX === 0 ? box.center : withAxis(box.center, 0, box.center[0] + deltaX),
   }))
   if (copies.some(({ center }) => !Number.isFinite(center[0]))) {
@@ -93,6 +116,7 @@ function appendCopies(project: Project, clipboard: ProjectClipboard, boxIds: rea
     return link.edge ? { ...link, id, edge: remap(link.edge) } : { ...link, id, face: remap(link.face) }
   })
   const next = { ...project, objects: [...project.objects, ...copies] }
+  if (groups.length) next.groups = [...existingGroups, ...groups.map((group, index) => remapParent(group, groupIds[index]))]
   return { ok: true, project: links.length ? { ...next, constraints: [...existingLinks, ...links] } : next }
 }
 
@@ -113,8 +137,8 @@ function duplicateBox(
 }
 
 function addBox(project: Project, command: Extract<ProjectCommand, { type: 'addBox' }>): CommandResult {
-  if (project.objects.some(({ id }) => id === command.id)) {
-    return { ok: false, error: 'An object already has this ID.' }
+  if (indexProjectTree(project).byId.has(command.id)) {
+    return { ok: false, error: 'An object or group already has this ID.' }
   }
 
   const dimensions: ProjectVector = [600, 560, 720]
@@ -201,33 +225,68 @@ function moveBoxes(
   return { ok: true, project: next, blockerIds: result.blockerIds }
 }
 
+function rotateGroup(
+  project: Project, ids: readonly string[], axis: Axis, side: Side, collisions: CollisionQueries,
+): CommandResult {
+  const selected = new Set(ids)
+  const frame = selectionFrame(project.objects.filter(({ id }) => selected.has(id)))!
+  const objects = project.objects.map((box) => selected.has(box.id) ? rotateBox(box, axis, side, frame.center) : box)
+  if (objects.some(({ center }) => !center.every(Number.isFinite))) {
+    return { ok: false, error: 'This rotation exceeds the supported coordinate range.' }
+  }
+  const next = { ...project, objects }
+  const error = checkParallelFacePlacement(next)
+  if (error) return { ok: false, error }
+
+  const stationary = project.objects.flatMap((box, index) => selected.has(box.id) ? [] : [index])
+  for (const [index, box] of objects.entries()) {
+    if (!selected.has(box.id)) continue
+    for (const obstacleIndex of stationary) {
+      const obstacle = objects[obstacleIndex]
+      const priorDepth = collisions.penetrationDepth(project.objects[index], obstacle)
+      if (collisions.penetrationDepth(box, obstacle) > priorDepth + 1e-8) {
+        return { ok: false, error: `Collision with ${obstacle.name} blocks the rotation.`, blockerIds: [obstacle.id] }
+      }
+    }
+  }
+  return { ok: true, project: next }
+}
+
 export function applyProjectCommand(project: Project, command: ProjectCommand, collisions: CollisionQueries): CommandResult {
   const constraints = project.constraints ?? []
   switch (command.type) {
     case 'addBox':
       return addBox(project, command)
+    case 'groupNodes':
+      return groupNodes(project, command.id, command.name, command.ids)
+    case 'renameNode':
+      return renameNode(project, command.id, command.name)
     case 'pasteBoxes': {
-      const { clipboard, boxIds, constraintIds } = command
+      const { clipboard, boxIds, constraintIds, groupIds } = command
       const frame = selectionFrame(clipboard.objects)
       if (!frame) return { ok: true, project }
       const deltaX = project.objects.length ? rightmostX(project.objects) + boxPlacementGap - frame.min[0] : 0
-      return appendCopies(project, clipboard, boxIds, constraintIds, deltaX)
+      return appendCopies(project, clipboard, boxIds, constraintIds, deltaX, groupIds)
     }
     case 'duplicateBox':
       return duplicateBox(project, command, collisions)
     case 'removeObject':
     case 'removeObjects': {
-      const ids = new Set(command.type === 'removeObject' ? [command.id] : command.ids)
-      if (!ids.size) return { ok: true, project }
-      const objects = project.objects.filter(({ id }) => !ids.has(id))
-      if (project.objects.length - objects.length !== ids.size) {
-        return { ok: false, error: 'This object no longer exists.' }
+      const requested = command.type === 'removeObject' ? [command.id] : command.ids
+      if (!requested.length) return { ok: true, project }
+      const tree = indexProjectTree(project)
+      if (!requested.every((id) => tree.byId.has(id))) {
+        return { ok: false, error: 'This object or group no longer exists.' }
       }
-      return { ok: true, project: {
+      const ids = subtreeIds(tree, requested)
+      const objects = project.objects.filter(({ id }) => !ids.has(id))
+      const groups = project.groups?.filter(({ id }) => !ids.has(id))
+      return { ok: true, project: pruneEmptyGroups({
         ...project,
         objects,
+        ...(groups ? { groups } : {}),
         constraints: constraints.filter((link) => hasAllBoxes(link, (id) => !ids.has(id))),
-      } }
+      }) }
     }
     case 'addConstraint':
       if (constraints.some(({ id }) => id === command.constraint.id)) {
@@ -268,13 +327,18 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
       return placeConstraint(project, { ...constraint, offset: command.offset, side: command.side }, constraints)
     }
     case 'resizeGroup':
-      return resizeGroup(project, command)
-    case 'moveGroup': {
-      const ids = new Set(command.ids)
-      if (ids.size < 2 || project.objects.filter(({ id }) => ids.has(id)).length !== ids.size) {
-        return { ok: false, error: 'Select at least two existing boxes to move.' }
+    case 'moveGroup':
+    case 'rotateGroup': {
+      const tree = indexProjectTree(project)
+      const selected = subtreeIds(tree, command.ids)
+      const ids = project.objects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
+      const hasGroup = command.ids.some((id) => tree.byId.get(id)?.kind === 'group')
+      if (!command.ids.every((id) => tree.byId.has(id)) || ids.length < (hasGroup ? 1 : 2)) {
+        return { ok: false, error: 'Select a group or at least two existing boxes.' }
       }
-      return moveBoxes(project, command.ids, command.delta, collisions, command.force)
+      if (command.type === 'resizeGroup') return resizeGroup(project, { ...command, ids })
+      if (command.type === 'rotateGroup') return rotateGroup(project, ids, command.axis, command.side, collisions)
+      return moveBoxes(project, ids, command.delta, collisions, command.force)
     }
     case 'moveToPlane':
     case 'resizeToPlane': {
@@ -308,7 +372,7 @@ export function applyProjectCommand(project: Project, command: ProjectCommand, c
   }
 
   const edited = command.type === 'rotateObject'
-    ? rotateBox(box, command.axis)
+    ? rotateBox(box, command.axis, command.side)
     : 'face' in command
       ? resizeBoxFromFace(box, command.face, command.size)
       : { ...box, dimensions: command.dimensions }

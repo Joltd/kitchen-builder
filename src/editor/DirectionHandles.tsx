@@ -9,7 +9,7 @@ import { axisColors } from './BoxHandles'
 import { placeHandle, viewportPoint } from './handleOverlay'
 import { millimetersPerMeter, toSceneDirection, toScenePosition } from './sceneCoordinates'
 
-export type PlaneInput = 'hovered' | 'focused'
+export type MarkerInput = 'hovered' | 'focused'
 
 const directions = axes.flatMap((axis) => ([-1, 1] as const).map((side) => ({ axis, side })))
 const markerSpacing = 42
@@ -28,7 +28,7 @@ export function DirectionHandles({
   selected?: BoxFace | null
   lockedAxes?: readonly Axis[]
   status?: string
-  onPreview?: (input: PlaneInput, direction: BoxFace | null) => void
+  onPreview?: (input: MarkerInput, direction: BoxFace | null) => void
   onApply: (direction: BoxFace) => void
 }) {
   const invalidate = useThree((state) => state.invalidate)

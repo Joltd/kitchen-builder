@@ -126,6 +126,16 @@ export function buildFaceConstraints(project: Project):
   return { byAxis, relations } as const
 }
 
+export function checkParallelFacePlacement(project: Project): string | undefined {
+  const measured = measureFaceRelations(project)
+  if ('error' in measured) return measured.error
+  for (const { constraint, movingPlane, referencePlane, offset } of measured.relations) {
+    if (!equalPositions(movingPlane.coordinate, referencePlane.coordinate + offset)) {
+      return `This rotation would break Parallel Faces between ${describe(constraint, measured.boxes)}.`
+    }
+  }
+}
+
 export function movementGroups(boxIds: readonly string[], byAxis: readonly AxisLinks[]) {
   return byAxis.map(({ neighbors }) => {
     const group = new Set(boxIds)
